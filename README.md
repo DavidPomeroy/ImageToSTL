@@ -2,7 +2,7 @@
 
 **Live site:** https://davidpomeroy.github.io/ImageToSTL/
 
-A small Next.js web app with eight tools that all export slicer-ready, multi-part 3MF / STL:
+A small Next.js web app with nine tools that all export slicer-ready, multi-part 3MF / STL:
 
 - **Image → 3D** (`/`) — turns any uploaded image into a **3D-printable plate**
   (default **5 mm thick**): a flat multi-color mosaic (2–16 filaments), a
@@ -13,6 +13,7 @@ A small Next.js web app with eight tools that all export slicer-ready, multi-par
   foreground-colour inner section.
 - **Badge → 3D** (`/badge`) — a shaped **name badge / keychain**: raised or
   engraved text on a plate with an optional keyring hole.
+- **Label → 3D** (`/label`) — a flat **rectangle / square label** with configurable width and height: raised or engraved text on top, with an editable list so several labels print at once.
 - **Coaster → 3D** (`/coaster`) — an image on a round / hex / octagon / square
   **coaster** with a raised rim (flat multi-colour mosaic or a single-filament
   relief).
@@ -622,6 +623,33 @@ top-left toolbar lets you:
 Drag to orbit and scroll to zoom as before; **Reset view** refits the camera.
 
 
+## Print check & printer profile
+
+Every tool now ends with a **Print check** panel:
+
+- **Material estimate** — volume → grams and 1.75 mm filament length for the
+  selected material.
+- **Bed fit** — the combined footprint and height against the active printer.
+- **Mesh checks** — open/boundary edges, non-manifold edges, winding mismatches
+  and zero-area triangles, per part.
+- **Swap plan** — the z height and layer number of every filament change
+  (layered and base/skin mosaic plates), with a copy button.
+- **Purge estimate** — a rough colour-change count for mosaic plates, using the
+  profile's flush volume.
+- **Print card** — downloads a plain-text summary with the settings, material,
+  swaps and any warnings.
+
+The **printer pill** in the top-right of the navigation sets the profile: bed
+size, nozzle, layer height, material, filament slots, fit clearance and flush
+volume. Presets cover Bambu Lab X1/P1S/A1, Prusa MK4/XL, Ender 3 and Voron; any
+value can be customised. The profile is stored in `localStorage` and carries
+across all nine tools. It also feeds the nozzle-size warning on the Image → 3D
+page and the exported 3MF metadata.
+
+Material and purge numbers are **estimates** — confirm time and flush in your
+slicer. Mesh checks are exact for models up to 400k triangles; larger models
+still report volume, size and bed fit, but skip the welded-edge pass.
+
 ## Run it
 
 ```bash
@@ -629,12 +657,16 @@ npm install
 npm run dev        # http://localhost:3000
 ```
 
-Production:
+Production (static export):
 
 ```bash
 npm run build
-npm start
+npx serve out       # http://localhost:3000
 ```
+
+The GitHub Pages build is the same static export with
+`NEXT_PUBLIC_BASE_PATH=/ImageToSTL`; local builds stay at the site root.
+`next start` is not used because the app is exported statically.
 
 Every slider in the sidebar doubles as a text field: click a value, type an
 exact one and press Enter (or click away) to apply it. The entry is clamped to
@@ -645,8 +677,11 @@ as before, and the two stay in sync.
 ## Tests
 
 ```bash
-npx tsx scripts/test-core.ts
+npm test             # tsx scripts/test-core.ts
+npm run typecheck    # tsc --noEmit
 ```
+
+The GitHub Pages workflow runs both before every build.
 
 Covers quantization quality (k-means must recover 4 known clusters), rect
 merging, geometry bounds, wall orientation (outward-facing walls, signed volume

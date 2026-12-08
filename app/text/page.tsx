@@ -2,9 +2,15 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import TextControls, { TEXT_FONTS, type TextControlValues } from "@/components/TextControls";
+import TextControls, {
+  TEXT_FONTS,
+  useFontsReady,
+  useResolvedFontFamily,
+  type TextControlValues,
+} from "@/components/TextControls";
 import ToolNav from "@/components/ToolNav";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
+import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTLZip } from "@/lib/exporters";
 import { rgbToHex } from "@/lib/quantize";
 import { buildTextSign, type TextSignResult } from "@/lib/textSign";
@@ -34,45 +40,6 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return v;
 }
 
-/** Ensure a Google-Fonts stylesheet for the selected font is present. */
-function useGoogleFont(importUrl: string | undefined) {
-  const [ready, setReady] = useState(!importUrl);
-  useEffect(() => {
-    if (!importUrl) {
-      setReady(true);
-      return;
-    }
-    setReady(false);
-    let link = document.querySelector<HTMLLinkElement>(`link[data-tfont="${importUrl}"]`);
-    if (!link) {
-      link = document.createElement("link");
-      link.rel = "stylesheet";
-      link.href = importUrl;
-      link.dataset.tfont = importUrl;
-      document.head.appendChild(link);
-    }
-    let live = true;
-    const url = importUrl;
-    (async () => {
-      try {
-        const fam = new URL(url).searchParams.get("family") ?? "";
-        const name = fam.split(":")[0].replace(/\+/g, " ");
-        if (name && document.fonts) {
-          await Promise.race([document.fonts.load(`100px "${name}"`), new Promise((r) => setTimeout(r, 3000))]);
-        } else {
-          await new Promise((r) => setTimeout(r, 800));
-        }
-      } catch {
-        /* fall through */
-      }
-      if (live) setReady(true);
-    })();
-    return () => {
-      live = false;
-    };
-  }, [importUrl]);
-  return ready;
-}
 export default function TextPage() {
   const [text, setText] = useState("Hello");
   const [cfg, setCfg] = useState<TextControlValues>({
@@ -100,8 +67,17 @@ export default function TextPage() {
   const patch = useCallback((p: Partial<TextControlValues>) => setCfg((c) => ({ ...c, ...p })), []);
 
   const fontOpt = TEXT_FONTS[cfg.fontIdx] ?? TEXT_FONTS[0];
-  const fontReady = useGoogleFont(fontOpt.importUrl);
-  const effFamily = fontOpt.family === "__custom__" ? (cfg.customFamily ? `"${cfg.customFamily}", cursive` : "cursive") : fontOpt.family;
+  const fontLoaded = useFontsReady([fontOpt.cssVar]);
+  const resolvedFamily = useResolvedFontFamily(fontOpt.cssVar);
+  const fontReady = fontLoaded && (!fontOpt.cssVar || !!resolvedFamily);
+  const effFamily =
+    fontOpt.family === "__custom__"
+      ? cfg.customFamily
+        ? `"${cfg.customFamily}", cursive`
+        : "cursive"
+      : fontOpt.cssVar
+        ? `${resolvedFamily ?? "cursive"}, cursive`
+        : fontOpt.family;
 
   const debText = useDebouncedValue(text, 250);
   const debCfg = useDebouncedValue(cfg, 250);
@@ -300,6 +276,8 @@ export default function TextPage() {
                     </div>
                   </div>
                 </div>
+
+                <PrintSummary parts={parts} title="Text sign" />
 
                 {result.warnings.length > 0 && (
                   <div className="mt-4 space-y-2">

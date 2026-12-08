@@ -7,6 +7,7 @@ import FrameControls, {
   type FrameControlValues,
 } from "@/components/FrameControls";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
+import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { buildFrame, type FrameResult } from "@/lib/frame";
 import { curveRadius } from "@/lib/curve";
@@ -294,6 +295,8 @@ export default function FramePage() {
                   </div>
                 </div>
 
+
+                <PrintSummary parts={parts} title="Picture frame" />
 
                 {result.warnings.length > 0 && (
                   <div className="mt-4 space-y-2">

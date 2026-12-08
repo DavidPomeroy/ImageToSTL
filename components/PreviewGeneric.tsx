@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { rgbToHex, type RGB } from "@/lib/quantize";
+import { usePrintProfile } from "./ProfileProvider";
 
 export interface PreviewPart {
   color: RGB;
@@ -28,6 +29,8 @@ interface SceneCtx {
   controls: OrbitControls;
   group: THREE.Group;
   grid: THREE.GridHelper;
+  /** Printer-bed outline (centred on the origin, in scene XZ). */
+  bed: THREE.LineLoop;
   /** Orbit targets: [0] = whole model, then one per (non-empty) part. */
   targets: OrbitTarget[];
 }
@@ -106,6 +109,7 @@ export default function PreviewGeneric({
     durationMs?: number;
   };
 }) {
+  const { profile } = usePrintProfile();
   const containerRef = useRef<HTMLDivElement>(null);
   const ctxRef = useRef<SceneCtx | null>(null);
   const fittedFor = useRef(-1);
@@ -119,6 +123,8 @@ export default function PreviewGeneric({
     t: number;
   } | null>(null);
   const [worldColor, setWorldColor] = useState<string>(() => readStoredWorldColor());
+  /** True when WebGL is unavailable — show a fallback instead of crashing. */
+  const [glError, setGlError] = useState(false);
   /** 0 = whole model ("world space"); 1..n = the part at that index. */
   const [orbit, setOrbit] = useState(0);
 
@@ -133,8 +139,20 @@ export default function PreviewGeneric({
     const container = containerRef.current;
     if (!container) return;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = (() => {
+      try {
+        return new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      } catch {
+        setGlError(true);
+        return null;
+      }
+    })();
+    if (!renderer) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.domElement.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      setGlError(true);
+    });
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -161,6 +179,24 @@ export default function PreviewGeneric({
     const grid = new THREE.GridHelper(400, 40, 0x3f3f46, 0x27272a);
     grid.position.y = -0.02;
     scene.add(grid);
+
+    // Printer-bed outline, replaced whenever the profile's bed size changes.
+    const bedGeom = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-110, 0, -110),
+      new THREE.Vector3(110, 0, -110),
+      new THREE.Vector3(110, 0, 110),
+      new THREE.Vector3(-110, 0, 110),
+    ]);
+    const bed = new THREE.LineLoop(
+      bedGeom,
+      new THREE.LineBasicMaterial({
+        color: 0x71717a,
+        transparent: true,
+        opacity: 0.85,
+      })
+    );
+    bed.position.y = 0.01;
+    scene.add(bed);
 
     const group = new THREE.Group();
     group.rotation.x = -Math.PI / 2;
@@ -209,18 +245,61 @@ export default function PreviewGeneric({
     ro.observe(container);
     resize();
 
-    ctxRef.current = { scene, camera, controls, group, grid, targets: [] };
+    ctxRef.current = { scene, camera, controls, group, grid, bed, targets: [] };
 
     return () => {
       ro.disconnect();
       cancelAnimationFrame(raf);
       controls.dispose();
       disposeGroup(group);
+      const live = ctxRef.current;
+      if (live) {
+        live.grid.geometry.dispose();
+        (live.grid.material as THREE.Material).dispose();
+        live.bed.geometry.dispose();
+        (live.bed.material as THREE.Material).dispose();
+      }
       renderer.dispose();
       renderer.domElement.remove();
       ctxRef.current = null;
     };
   }, []);
+
+  // Printer bed: resize the reference grid and move the bed outline when the
+  // profile changes (centred on the origin, since the model is centred too).
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    const size = Math.max(
+      50,
+      Math.ceil(Math.max(profile.bedXmm, profile.bedYmm) / 10) * 10
+    );
+    const prevScale = ctx.grid.scale.clone();
+    ctx.scene.remove(ctx.grid);
+    ctx.grid.geometry.dispose();
+    (ctx.grid.material as THREE.Material).dispose();
+    const grid = new THREE.GridHelper(
+      size,
+      Math.max(4, Math.round(size / 10)),
+      0x3f3f46,
+      0x27272a
+    );
+    grid.position.y = -0.02;
+    grid.scale.copy(prevScale);
+    ctx.scene.add(grid);
+    ctx.grid = grid;
+
+    const hx = profile.bedXmm / 2;
+    const hz = profile.bedYmm / 2;
+    ctx.bed.geometry.dispose();
+    ctx.bed.geometry = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-hx, 0, -hz),
+      new THREE.Vector3(hx, 0, -hz),
+      new THREE.Vector3(hx, 0, hz),
+      new THREE.Vector3(-hx, 0, hz),
+    ]);
+    ctx.bed.position.y = 0.01;
+  }, [profile.bedXmm, profile.bedYmm]);
 
   // world-space (background) colour — persist so it carries between tools
   useEffect(() => {
@@ -257,7 +336,7 @@ export default function PreviewGeneric({
   useEffect(() => {
     const ctx = ctxRef.current;
     if (!ctx) return;
-    const { group, grid, camera, controls } = ctx;
+    const { group, camera, controls } = ctx;
 
     disposeGroup(group);
 
@@ -292,7 +371,7 @@ export default function PreviewGeneric({
 
     group.position.set(-centerMm.x, 0, centerMm.y);
     const maxDim = Math.max(bboxMm.x, bboxMm.y, bboxMm.z, 10);
-    grid.scale.setScalar(maxDim / 200);
+    ctx.grid.scale.setScalar(maxDim / 200);
 
     // drop the selection if the model now has fewer objects
     if (orbitRef.current > targets.length - 1) {
@@ -324,6 +403,18 @@ export default function PreviewGeneric({
     const ctx = ctxRef.current;
     if (ctx) aimAt(ctx, orbit);
   }, [orbit]);
+
+  if (glError) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-950 p-6 text-center text-sm text-zinc-500">
+        <p className="font-medium text-zinc-300">3D preview unavailable</p>
+        <p className="max-w-sm">
+          This browser could not create a WebGL context. The 2D preview, print
+          check and exports still work.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="relative h-full w-full">

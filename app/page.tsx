@@ -8,6 +8,8 @@ import Controls from "@/components/Controls";
 import ToolNav from "@/components/ToolNav";
 import PaletteEditor from "@/components/PaletteEditor";
 import Preview2D from "@/components/Preview2D";
+import PrintSummary from "@/components/PrintSummary";
+import { usePrintProfile } from "@/components/ProfileProvider";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import {
   downscaleImageData,
@@ -54,6 +56,7 @@ function saveBlob(blob: Blob, name: string) {
 
 export default function Home() {
   const router = useRouter();
+  const { profile } = usePrintProfile();
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [imageName, setImageName] = useState("image");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -689,12 +692,12 @@ export default function Home() {
                   </div>
                 </div>
 
-                {processed.pixelSizeMm < 0.4 && (
+                {processed.pixelSizeMm < profile.nozzleMm && (
                   <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-300">
                     One pixel is {processed.pixelSizeMm.toFixed(2)}&nbsp;mm —
-                    finer than a typical 0.4&nbsp;mm nozzle can reproduce. Lower
-                    the resolution or increase the plate width for cleaner
-                    prints.
+                    finer than your {profile.nozzleMm.toFixed(2)}&nbsp;mm nozzle
+                    can reproduce. Lower the resolution or increase the plate
+                    width for cleaner prints.
                   </p>
                 )}
 
@@ -717,6 +720,12 @@ export default function Home() {
                       Drag to orbit · scroll to zoom
                     </span>
                   </div>
+
+                <PrintSummary
+                  parts={exportParts}
+                  processed={processed}
+                  title={`${imageName} ${mode}`}
+                />
 
                 <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
                   <h3 className="mb-1 text-sm font-semibold uppercase tracking-wide text-zinc-400">

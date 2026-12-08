@@ -4,6 +4,7 @@
 
 import JSZip from "jszip";
 import { rgbToHex, type RGB } from "./quantize";
+import { loadProfile, materialById, type PrintProfile } from "./printProfile";
 
 export interface ExportPart {
   name: string;
@@ -214,24 +215,36 @@ ${objects}
  * mandatory when the config is applied (load_config_file_config throws
  * without it). Unknown/absent keys safely fall back to defaults.
  */
-export function buildProjectSettingsJson(parts: ExportPart[]): string {
+export function buildProjectSettingsJson(
+  parts: ExportPart[],
+  profile: PrintProfile = loadProfile()
+): string {
   const n = parts.length;
+  const material = materialById(profile.material);
+  const nozzle = String(profile.nozzleMm);
   return JSON.stringify(
     {
       name: "project_settings",
       from: "project",
       version: "2.0.0.0",
-      nozzle_diameter: Array(n).fill("0.4"),
+      printer_model: profile.name,
+      nozzle_diameter: Array(n).fill(nozzle),
       extruder_type: Array(n).fill("Bowden"),
       filament_colour: parts.map((p) => rgbToHex(p.color).toUpperCase()),
-      filament_type: parts.map(() => "PLA"),
+      filament_type: Array(n).fill(material.type),
+      filament_density: Array(n).fill(String(material.density)),
+      layer_height: String(profile.layerHeightMm),
+      initial_layer_print_height: String(profile.layerHeightMm),
     },
     null,
     4
   );
 }
 
-export async function build3MF(parts: ExportPart[]): Promise<Blob> {
+export async function build3MF(
+  parts: ExportPart[],
+  profile: PrintProfile = loadProfile()
+): Promise<Blob> {
   const usable = parts.filter((p) => p.positions.length > 0);
   if (usable.length === 0) throw new Error("Nothing to export");
   const zip = new JSZip();
@@ -241,7 +254,7 @@ export async function build3MF(parts: ExportPart[]): Promise<Blob> {
   // Bambu Studio metadata: extruder assignment per part + filament colors.
   // Ignored by other slicers; non-fatal in Bambu if anything is off.
   zip.folder("Metadata")!.file("model_settings.config", buildModelSettingsXml(usable));
-  zip.folder("Metadata")!.file("project_settings.config", buildProjectSettingsJson(usable));
+  zip.folder("Metadata")!.file("project_settings.config", buildProjectSettingsJson(usable, profile));
   return zip.generateAsync({
     type: "blob",
     mimeType: "model/3mf",

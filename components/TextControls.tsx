@@ -2,12 +2,13 @@
 
 import { hexToRgb, rgbToHex, type RGB } from "@/lib/quantize";
 import { formatSliderValue, resolveSliderCommit } from "@/lib/slider";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface TextFontOption {
   label: string;
   family: string;
-  importUrl?: string;
+  /** CSS custom property holding the next/font/local family (self-hosted fonts). */
+  cssVar?: string;
 }
 
 export const TEXT_FONTS: TextFontOption[] = [
@@ -16,26 +17,126 @@ export const TEXT_FONTS: TextFontOption[] = [
   { label: "Georgia (serif)", family: "Georgia, 'Times New Roman', serif" },
   {
     label: "Pacifico (script)",
-    family: "'Pacifico', cursive",
-    importUrl: "https://fonts.googleapis.com/css2?family=Pacifico&display=swap",
+    family: "var(--font-pacifico), cursive",
+    cssVar: "--font-pacifico",
   },
   {
     label: "Lobster (display script)",
-    family: "'Lobster', cursive",
-    importUrl: "https://fonts.googleapis.com/css2?family=Lobster&display=swap",
+    family: "var(--font-lobster), cursive",
+    cssVar: "--font-lobster",
   },
   {
     label: "Anton (bold condensed)",
-    family: "'Anton', sans-serif",
-    importUrl: "https://fonts.googleapis.com/css2?family=Anton&display=swap",
+    family: "var(--font-anton), sans-serif",
+    cssVar: "--font-anton",
   },
   {
     label: "Bebas Neue (tall caps)",
-    family: "'Bebas Neue', sans-serif",
-    importUrl: "https://fonts.googleapis.com/css2?family=Bebas+Neue&display=swap",
+    family: "var(--font-bebas), sans-serif",
+    cssVar: "--font-bebas",
   },
   { label: "Custom uploaded font", family: "__custom__" },
 ];
+
+/**
+ * Resolve the actual next/font family names behind one or more CSS variables.
+ * Canvas 2D does not resolve `var()` inside `ctx.font`, so the geometry builders
+ * must receive the real hashed family string, not the CSS variable reference.
+ */
+export function useResolvedFontFamilies(
+  cssVars: (string | undefined)[]
+): Record<string, string> {
+  const key = [...new Set(cssVars.filter((v): v is string => !!v))]
+    .sort()
+    .join("|");
+  const [families, setFamilies] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!key) {
+      setFamilies({});
+      return;
+    }
+    let live = true;
+    const read = () => {
+      if (!live) return;
+      const next: Record<string, string> = {};
+      for (const cssVar of key.split("|")) {
+        const family = getComputedStyle(document.documentElement)
+          .getPropertyValue(cssVar)
+          .trim();
+        if (family) next[cssVar] = family;
+      }
+      setFamilies(next);
+    };
+    // next/font injects the variable class during hydration; read once now and
+    // again when the font set settles.
+    read();
+    if (document.fonts) void document.fonts.ready.then(read);
+    return () => {
+      live = false;
+    };
+  }, [key]);
+
+  return families;
+}
+
+/** Resolve one CSS variable to its actual font-family string, or null. */
+export function useResolvedFontFamily(cssVar?: string): string | null {
+  const families = useResolvedFontFamilies(cssVar ? [cssVar] : []);
+  return cssVar ? families[cssVar] ?? null : null;
+}
+
+/**
+ * Wait until the self-hosted display fonts used by the current selection are
+ * loaded. next/font/local exposes each family through a CSS variable; resolving
+ * that variable gives the hashed family name to pass to `document.fonts.load`.
+ * Returns true immediately for system fonts.
+ */
+export function useFontsReady(cssVars: (string | undefined)[]): boolean {
+  const key = [...new Set(cssVars.filter((v): v is string => !!v))]
+    .sort()
+    .join("|");
+  // Track which key the readiness belongs to, so switching to a new font never
+  // reports the previous font's "ready" for one frame.
+  const [state, setState] = useState<{ key: string; ready: boolean }>({
+    key,
+    ready: !key,
+  });
+
+  useEffect(() => {
+    if (!key) {
+      setState({ key, ready: true });
+      return;
+    }
+    let live = true;
+    setState({ key, ready: false });
+    (async () => {
+      try {
+        await Promise.all(
+          key.split("|").map(async (cssVar) => {
+            const family = getComputedStyle(document.documentElement)
+              .getPropertyValue(cssVar)
+              .trim();
+            if (family && document.fonts) {
+              await Promise.race([
+                document.fonts.load(`100px ${family}`),
+                new Promise((r) => setTimeout(r, 3000)),
+              ]);
+            }
+          })
+        );
+      } catch {
+        /* fall through — the fallback stack still renders */
+      }
+      if (live) setState({ key, ready: true });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [key]);
+
+  return !key || (state.key === key && state.ready);
+}
 
 export function Slider(props: {
   label: string;

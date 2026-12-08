@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import ProfileBar from "./ProfileBar";
 
 const TABS: { href: string; label: string; experimental?: boolean }[] = [
   { href: "/", label: "Image → 3D" },
   { href: "/text", label: "Text → 3D" },
   { href: "/badge", label: "Badge → 3D" },
+  { href: "/label", label: "Label → 3D" },
   { href: "/coaster", label: "Coaster → 3D" },
   { href: "/frame", label: "Frame → 3D" },
   { href: "/box", label: "Box → 3D" },
@@ -16,7 +18,7 @@ const TABS: { href: string; label: string; experimental?: boolean }[] = [
 /** Shared top navigation across the three tools. */
 export default function ToolNav({ active }: { active: string }) {
   return (
-    <nav className="mb-4 flex flex-wrap gap-2 text-sm">
+    <nav className="mb-4 flex flex-wrap items-start gap-2 text-sm">
       {TABS.map((t) =>
         t.href === active ? (
           <span
@@ -45,6 +47,8 @@ export default function ToolNav({ active }: { active: string }) {
           </Link>
         )
       )}
+      <ProfileBar />
     </nav>
   );
 }
+

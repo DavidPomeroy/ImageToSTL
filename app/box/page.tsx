@@ -7,6 +7,7 @@ import BoxControls, {
   type BoxControlValues,
 } from "@/components/BoxControls";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
+import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { buildBox, type BoxResult } from "@/lib/box";
 import { takeBoxPrefill } from "@/lib/boxPrefill";
@@ -278,6 +279,8 @@ export default function BoxPage() {
                   </div>
                 </div>
 
+
+                <PrintSummary parts={parts} title="Storage box" />
 
                 {result.warnings.length > 0 && (
                   <div className="mt-4 space-y-2">

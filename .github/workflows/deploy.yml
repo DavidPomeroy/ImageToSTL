@@ -30,7 +30,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Typecheck and test
+        run: npm run typecheck && npm test
+
       - name: Build static site
+        env:
+          NEXT_PUBLIC_BASE_PATH: /ImageToSTL
         run: npm run build
 
       - name: Upload Pages artifact

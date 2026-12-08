@@ -9,6 +9,7 @@ import TerrainControls, {
   type TerrainControlValues,
 } from "@/components/TerrainControls";
 import { Spinner } from "@/components/Spinner";
+import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { downscaleImageData } from "@/lib/pipeline";
 import {
@@ -640,6 +641,8 @@ export default function TerrainPage() {
                     </div>
                   </div>
                 </div>
+
+                <PrintSummary parts={parts} title="Terrain tile" />
 
                 {result.warnings.length > 0 && (
                   <div className="mt-4 space-y-2">

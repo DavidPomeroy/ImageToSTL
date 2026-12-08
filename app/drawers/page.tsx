@@ -7,6 +7,7 @@ import DrawersControls, {
   type DrawersControlValues,
 } from "@/components/DrawersControls";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
+import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { buildDrawers, type DrawersResult } from "@/lib/drawers";
 import type { DecorDesign, DecorInput } from "@/lib/decor";
@@ -554,6 +555,8 @@ export default function DrawersPage() {
                     </div>
                   </div>
                 </div>
+
+                <PrintSummary parts={parts} title="Drawer cabinet" />
 
                 {result.warnings.length > 0 && (
                   <div className="mt-4 space-y-2">

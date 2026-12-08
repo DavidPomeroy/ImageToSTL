@@ -9,6 +9,7 @@ import CoasterControls, {
 } from "@/components/CoasterControls";
 import PaletteEditor from "@/components/PaletteEditor";
 import Preview2D from "@/components/Preview2D";
+import PrintSummary from "@/components/PrintSummary";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { downscaleImageData } from "@/lib/pipeline";
@@ -301,6 +302,8 @@ export default function CoasterPage() {
                     </div>
                   </div>
                 </div>
+
+                <PrintSummary parts={parts} title="Coaster → 3D" />
 
                 {result.warnings.length > 0 && (
                   <div className="mt-4 space-y-2">

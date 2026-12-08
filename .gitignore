@@ -22,6 +22,11 @@
 # 3D model reference files (e.g. a Bambu Studio project used only as reference)
 *.3mf
 
+# local scratch font / exported 3D badge (reference only, not used by the app)
+dredd.ttf
+dredd_3d_badge.obj
+dredd_3d_badge.stl
+
 # debug
 npm-debug.log*
 yarn-debug.log*

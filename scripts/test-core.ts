@@ -12,11 +12,12 @@ import {
   nearestColorIndex,
   type RGB,
 } from "../lib/quantize";
-import { build3MF, buildSTL, buildSTLZip } from "../lib/exporters";
+import { build3MF, buildProjectSettingsJson, buildSTL, buildSTLZip } from "../lib/exporters";
 import {
   computeCmykStacks,
   meshPartPositions,
   processImageData,
+  type ProcessedImage,
 } from "../lib/pipeline";
 import {
   classifyPixels,
@@ -26,6 +27,7 @@ import {
 } from "../lib/shapes";
 import {
   makeFineShapeGrid,
+  buildMaskExtrusion,
   buildShapeClippedGeometry,
   buildSnappedHeightfieldGeometry,
   shapeContourSnapper,
@@ -79,6 +81,21 @@ import {
   type BuildingFootprint,
 } from "../lib/buildings";
 import JSZip from "jszip";
+import {
+  analyzeEdges,
+  checkMesh,
+  checkParts,
+  countFlippedFaces,
+  countNonManifoldEdges,
+  signedVolume,
+} from "../lib/meshCheck";
+import {
+  buildSwapPlan,
+  estimatePurge,
+  filamentMetres,
+  gramsForVolume,
+} from "../lib/printMetrics";
+import { DEFAULT_PROFILE, normalizeProfile } from "../lib/printProfile";
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -90,104 +107,6 @@ function check(cond: boolean, msg: string) {
   }
 }
 
-/**
- * Classified edge analysis. Returns:
- *  - holes: boundary edges (shared by 1 triangle) — a real hole in the mesh
- *  - bad: edges shared by 0, 3, 5+ triangles — genuinely broken topology
- *  - saddles: 4-way edges — two diagonal heightfield cells touching along a
- *    point-contact edge; a zero-volume artifact that slicers auto-repair and
- *    that the per-pixel builder always produced. Count (not orientation) is
- *    used so plate bending (curvature) doesn't turn them into "bad" edges.
- */
-function analyzeEdges(positions: number[]): {
-  holes: number;
-  bad: number;
-  saddles: number;
-} {
-  const vkey = (i: number) =>
-    positions[i].toFixed(3) +
-    "," +
-    positions[i + 1].toFixed(3) +
-    "," +
-    positions[i + 2].toFixed(3);
-  const edges = new Map<string, number>();
-  for (let t = 0; t + 8 < positions.length; t += 9) {
-    for (let e = 0; e < 3; e++) {
-      const a = vkey(t + [0, 3, 6][e]);
-      const b = vkey(t + [0, 3, 6][(e + 1) % 3]);
-      const k = a < b ? a + "|" + b : b + "|" + a;
-      edges.set(k, (edges.get(k) ?? 0) + 1);
-    }
-  }
-  let holes = 0, bad = 0, saddles = 0;
-  for (const c of edges.values()) {
-    if (c === 2) continue;
-    if (c === 1) holes++;
-    else if (c === 4) saddles++;
-    else bad++;
-  }
-  return { holes, bad, saddles };
-}
-
-/**
- * Count directed edges that break consistent outward winding. In a closed,
- * manifold mesh every directed edge (a→b) appears exactly once and its opposite
- * (b→a) exactly once; a face wound inward leaves its three edges missing while
- * their opposites are duplicated. `analyzeEdges` counts UNDIRECTED edges, so it
- * stays green — which is how an inward-facing dovetail groove floor (rendering as
- * a see-through slot from the back of a drawer front) slipped through before.
- */
-function countFlippedFaces(positions: number[]): number {
-  const vkey = (i: number) =>
-    positions[i].toFixed(3) +
-    "," +
-    positions[i + 1].toFixed(3) +
-    "," +
-    positions[i + 2].toFixed(3);
-  const dir = new Map<string, number>();
-  for (let t = 0; t + 8 < positions.length; t += 9) {
-    const v = [vkey(t), vkey(t + 3), vkey(t + 6)];
-    for (let e = 0; e < 3; e++) {
-      const k = v[e] + ">" + v[(e + 1) % 3];
-      dir.set(k, (dir.get(k) ?? 0) + 1);
-    }
-  }
-  let flipped = 0;
-  for (const [k, c] of dir) {
-    const i = k.indexOf(">");
-    const opp = k.slice(i + 1) + ">" + k.slice(0, i);
-    if (c !== 1 || (dir.get(opp) ?? 0) !== 1) flipped++;
-  }
-  return flipped;
-}
-
-/** Count edges shared by other than exactly 2 triangles (non-manifold). */
-function countNonManifoldEdges(positions: number[]): number {
-  const vkey = (i: number) =>
-    positions[i].toFixed(3) +
-    "," +
-    positions[i + 1].toFixed(3) +
-    "," +
-    positions[i + 2].toFixed(3);
-  const edges = new Map<string, number>();
-  for (let t = 0; t + 8 < positions.length; t += 9) {
-    const v0 = vkey(t),
-      v1 = vkey(t + 3),
-      v2 = vkey(t + 6);
-    const pairs = [
-      [v0, v1],
-      [v1, v2],
-      [v2, v0],
-    ];
-    for (const [a, b] of pairs) {
-      const k = a < b ? a + "|" + b : b + "|" + a;
-      edges.set(k, (edges.get(k) ?? 0) + 1);
-    }
-  }
-  let bad = 0;
-  for (const c of edges.values()) if (c !== 2) bad++;
-  return bad;
-}
 
 /** Distance from `o` along `d` to the first triangle of `positions`, or Infinity.
  *  Used to probe a built part's surface (e.g. the closed chest's corner chamfer). */
@@ -576,26 +495,6 @@ check(
 );
 
 console.log("smoothed surface mode:");
-function signedVolume(positions: number[]): number {
-  let v = 0;
-  for (let t = 0; t + 8 < positions.length; t += 9) {
-    const ax = positions[t],
-      ay = positions[t + 1],
-      az = positions[t + 2];
-    const bx = positions[t + 3],
-      by = positions[t + 4],
-      bz = positions[t + 5];
-    const cx = positions[t + 6],
-      cy = positions[t + 7],
-      cz = positions[t + 8];
-    v +=
-      (ax * (by * cz - bz * cy) -
-        ay * (bx * cz - bz * cx) +
-        az * (bx * cy - by * cx)) /
-      6;
-  }
-  return v;
-}
 
 const lithoSmooth = processImageData(
   gImage,
@@ -4039,9 +3938,200 @@ async function main() {
     wall++;
     if (Math.acos(Math.max(-1, Math.min(1, dot))) > (15 * Math.PI) / 180) saw++;
   }
+
   check(
     wall > 500 && saw / wall < 0.03,
     `circle box wall is a clean cylinder (${saw}/${wall} facets > 15 deg off radial)`
+  );
+}
+
+// ---- shared print checks, material metrics and printer profile ------------
+console.log("print checks / metrics / profile:");
+{
+  // A single 10 mm cell extruded to 10 mm is a 10 × 10 × 10 cube.
+  const cube = buildMaskExtrusion(new Uint8Array([1]), 1, 1, 10, 0, 10);
+  const m = checkMesh(cube);
+  check(m.triangles === 12, `cube has 12 triangles (got ${m.triangles})`);
+  check(m.vertices === 8, `cube welds to 8 vertices (got ${m.vertices})`);
+  check(
+    m.boundaryEdges === 0 && m.nonManifoldEdges === 0,
+    `cube is watertight (${m.boundaryEdges} boundary, ${m.nonManifoldEdges} non-manifold)`
+  );
+  check(
+    m.windingMismatchEdges === 0,
+    `cube is wound outward (${m.windingMismatchEdges} mismatches)`
+  );
+  check(
+    Math.abs(m.volumeMm3 - 1000) < 1e-6,
+    `cube volume = 1000 mm³ (got ${m.volumeMm3.toFixed(3)})`
+  );
+  check(
+    Math.abs(m.bedContactMm2 - 100) < 1e-6,
+    `cube bed contact = 100 mm² (got ${m.bedContactMm2.toFixed(2)})`
+  );
+  check(m.components === 1, `cube has 1 component (got ${m.components})`);
+  check(
+    m.componentsNotOnBed === 0,
+    `cube touches the bed (${m.componentsNotOnBed} floating)`
+  );
+  check(
+    m.overhang45Mm2 < 1e-6,
+    `cube has no >45° overhangs (got ${m.overhang45Mm2.toFixed(2)} mm²)`
+  );
+
+  const broken = cube.slice(0, cube.length - 9);
+  check(
+    checkMesh(broken).boundaryEdges > 0,
+    "a missing triangle is reported as an open boundary"
+  );
+
+  const flipped = cube.slice();
+  for (let k = 0; k < 3; k++) {
+    const tmp = flipped[k + 3];
+    flipped[k + 3] = flipped[k + 6];
+    flipped[k + 6] = tmp;
+  }
+  check(
+    checkMesh(flipped).windingMismatchEdges > 0,
+    "an inverted triangle is reported as a winding mismatch"
+  );
+
+  const uniformlyInverted: number[] = [];
+  for (let i = 0; i + 8 < cube.length; i += 9) {
+    uniformlyInverted.push(
+      cube[i],
+      cube[i + 1],
+      cube[i + 2],
+      cube[i + 6],
+      cube[i + 7],
+      cube[i + 8],
+      cube[i + 3],
+      cube[i + 4],
+      cube[i + 5]
+    );
+  }
+  const inv = checkMesh(uniformlyInverted);
+  check(
+    inv.volumeMm3 < -1e-6 && inv.windingMismatchEdges === 0,
+    "a uniformly inside-out part is caught by its negative volume"
+  );
+
+  const shifted = cube.map((v, i) => (i % 3 === 0 ? v + 20 : v));
+  const both = checkParts([
+    { name: "a", positions: cube },
+    { name: "b", positions: shifted },
+  ]);
+  check(both.parts.length === 2, "checkParts reports each part");
+  check(
+    Math.abs(both.total.volumeMm3 - 2000) < 1e-6,
+    `two cubes = 2000 mm³ (got ${both.total.volumeMm3.toFixed(3)})`
+  );
+  check(
+    Math.abs(both.total.bbox.maxX - both.total.bbox.minX - 30) < 1e-6,
+    "checkParts unions the bounding boxes"
+  );
+
+  check(
+    Math.abs(gramsForVolume(1000, "pla") - 1.24) < 1e-6,
+    "1000 mm³ of PLA = 1.24 g"
+  );
+  const metres = filamentMetres(1000);
+  check(
+    Math.abs(metres - 0.4157) < 0.001,
+    `1000 mm³ ≈ 0.416 m of 1.75 mm filament (got ${metres.toFixed(4)})`
+  );
+
+  const badProfile = normalizeProfile({
+    bedXmm: -5,
+    nozzleMm: 9,
+    filamentSlots: 0,
+    layerHeightMm: 0.001,
+    material: "unobtainium",
+  });
+  check(badProfile.bedXmm === 50, "profile clamps a negative bed to 50 mm");
+  check(badProfile.nozzleMm === 2, "profile clamps a 9 mm nozzle to 2 mm");
+  check(badProfile.filamentSlots === 1, "profile clamps slots to at least 1");
+  check(badProfile.layerHeightMm === 0.04, "profile clamps layer height");
+  check(badProfile.material === DEFAULT_PROFILE.material, "profile rejects unknown materials");
+  const partialProfile = normalizeProfile({ bedXmm: 256 });
+  check(
+    partialProfile.bedXmm === 256 &&
+      partialProfile.bedYmm === DEFAULT_PROFILE.bedYmm &&
+      partialProfile.nozzleMm === DEFAULT_PROFILE.nozzleMm,
+    "a partial stored profile keeps defaults for missing fields"
+  );
+
+  const mosaic = {
+    mode: "mosaic",
+    layerHeight: 0.2,
+    depthMm: 1,
+    mosaic: {
+      hasBase: true,
+      baseTopMm: 0.8,
+      topMm: 0.2,
+      baseColor: [0, 0, 0],
+    },
+    grid: new Uint8Array([0, 1, 0, 1]),
+    gw: 4,
+    gh: 1,
+  } as unknown as ProcessedImage;
+  const purge = estimatePurge(mosaic, "pla", 100);
+  check(
+    purge !== null && purge.transitionsPerLayer === 3,
+    `purge counts 3 colour transitions (got ${purge?.transitionsPerLayer})`
+  );
+  check(
+    purge !== null && purge.layers === 1 && purge.purgeEvents === 3,
+    "purge covers the 1 skin layer"
+  );
+  check(
+    purge !== null && Math.abs(purge.purgeMm3 - 300) < 1e-6,
+    "purge volume = transitions × flush"
+  );
+
+  const layered = {
+    mode: "layered",
+    layerHeight: 0.2,
+    bands: [
+      { z0: 0, z1: 1, layer0: 1, layer1: 5 },
+      { z0: 1, z1: 2, layer0: 6, layer1: 10 },
+      { z0: 2, z1: 3, layer0: 11, layer1: 15 },
+    ],
+    depthMm: 3,
+    grid: new Uint8Array(0),
+    gw: 0,
+    gh: 0,
+  } as unknown as ProcessedImage;
+  const steps = buildSwapPlan(layered);
+  check(
+    steps.length === 2 && steps[0].zMm === 1 && steps[0].layer === 6,
+    "layered swap plan follows the band boundaries"
+  );
+
+  const ps = JSON.parse(
+    buildProjectSettingsJson(
+      [{ name: "part", color: [10, 20, 30], positions: cube }],
+      {
+        ...DEFAULT_PROFILE,
+        id: "test",
+        name: "Test printer",
+        nozzleMm: 0.6,
+        layerHeightMm: 0.16,
+        material: "petg",
+      }
+    )
+  );
+  check(
+    ps.nozzle_diameter?.[0] === "0.6",
+    "3MF metadata uses the profile nozzle"
+  );
+  check(
+    ps.filament_type?.[0] === "PETG",
+    "3MF metadata uses the profile material"
+  );
+  check(
+    ps.layer_height === "0.16" && ps.printer_model === "Test printer",
+    "3MF metadata carries layer height and printer"
   );
 }
 

@@ -8,6 +8,7 @@ import {
   SectionHeading,
   ResetButton,
   PrefillNotice,
+  CopyLinkButton,
 } from "@/components/Inputs";
 import { useStoredState } from "@/components/useStoredState";
 import BoxControls, {
@@ -87,9 +88,10 @@ function BoxPreview2D({
 }
 
 export default function BoxPage() {
-  const [cfg, setCfg, resetCfg] = useStoredState<BoxControlValues>(
+  const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<BoxControlValues>(
     "box.cfg",
-    DEFAULT_CFG
+    DEFAULT_CFG,
+    "box"
   );
   const patch = useCallback(
     (p: Partial<BoxControlValues>) => setCfg((c) => ({ ...c, ...p })),
@@ -238,6 +240,7 @@ export default function BoxPage() {
                 <SectionHeading>Box settings</SectionHeading>
                 <div className="flex items-center gap-3">
                   {processing && <Spinner label="Updating…" />}
+                  <CopyLinkButton getUrl={shareCfg} />
                   <ResetButton onClick={resetCfg} />
                 </div>
               </div>

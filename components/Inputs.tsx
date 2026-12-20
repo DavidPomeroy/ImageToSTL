@@ -2,7 +2,8 @@
 
 import { hexToRgb, rgbToHex, type RGB } from "@/lib/quantize";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { emitToast } from "@/lib/toast";
+import { useState, type ReactNode } from "react";
 
 /** Small "Reset" button for a settings card header — restores defaults. */
 export function ResetButton({
@@ -131,5 +132,32 @@ export function Swatch(props: {
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * "Copy link" control: copies a URL that restores the current settings
+ * (see `lib/urlState.ts`). Shows a brief confirmation and announces it.
+ */
+export function CopyLinkButton({ getUrl }: { getUrl: () => string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(getUrl());
+          setCopied(true);
+          emitToast("Settings link copied");
+          window.setTimeout(() => setCopied(false), 1600);
+        } catch {
+          emitToast("Couldn’t copy — copy the address bar instead");
+        }
+      }}
+      title="Copy a link that restores these settings"
+      className="rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+    >
+      {copied ? "Copied" : "Copy link"}
+    </button>
   );
 }

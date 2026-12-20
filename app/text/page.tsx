@@ -11,8 +11,9 @@ import TextControls, {
 import ToolNav from "@/components/ToolNav";
 import { Card, SectionHeading } from "@/components/Inputs";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
-import { ResetButton } from "@/components/Inputs";
+import { CopyLinkButton, ResetButton } from "@/components/Inputs";
 import { useStoredState } from "@/components/useStoredState";
+import { encodeState } from "@/lib/urlState";
 import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTLZip } from "@/lib/exporters";
 import { rgbToHex } from "@/lib/quantize";
@@ -50,10 +51,11 @@ const DEFAULT_CFG: TextControlValues = {
 };
 
 export default function TextPage() {
-  const [text, setText] = useStoredState("text.value", "Hello");
+  const [text, setText] = useStoredState("text.value", "Hello", "textline");
   const [cfg, setCfg, resetCfg] = useStoredState<TextControlValues>(
     "text.cfg",
-    DEFAULT_CFG
+    DEFAULT_CFG,
+    "text"
   );
   const [fontLoading, setFontLoading] = useState(false);
   const [fitNonce, setFitNonce] = useState(0);
@@ -64,6 +66,13 @@ export default function TextPage() {
   const [buildError, setBuildError] = useState<string | null>(null);
 
   const patch = useCallback((p: Partial<TextControlValues>) => setCfg((c) => ({ ...c, ...p })), []);
+
+  const getShareUrl = useCallback(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("text", encodeState(cfg));
+    url.searchParams.set("textline", encodeState(text));
+    return url.href;
+  }, [cfg, text]);
 
   const fontOpt = TEXT_FONTS[cfg.fontIdx] ?? TEXT_FONTS[0];
   const fontLoaded = useFontsReady([fontOpt.cssVar]);
@@ -248,6 +257,7 @@ export default function TextPage() {
                 <SectionHeading>2 · Font and colours</SectionHeading>
                 <div className="flex items-center gap-3">
                   {(processing || !fontReady) && <Spinner label="Updating…" />}
+                  <CopyLinkButton getUrl={getShareUrl} />
                   <ResetButton
                     onClick={() => {
                       resetCfg();

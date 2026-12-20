@@ -96,6 +96,7 @@ import {
   gramsForVolume,
 } from "../lib/printMetrics";
 import { DEFAULT_PROFILE, normalizeProfile } from "../lib/printProfile";
+import { decodeState, encodeState, shareUrl, syncUrlState } from "../lib/urlState";
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -4134,6 +4135,53 @@ console.log("print checks / metrics / profile:");
     "3MF metadata carries layer height and printer"
   );
 }
+
+  // ---- Shareable URL settings (lib/urlState.ts) ----
+  {
+    const loc = { search: "", href: "https://example.com/app/box/?x=1#frag" };
+    (globalThis as unknown as { window: unknown }).window = {
+      location: loc,
+      history: {
+        state: null,
+        replaceState: (_s: unknown, _t: string, href: string) => {
+          const u = new URL(href);
+          loc.href = href;
+          loc.search = u.search;
+        },
+      },
+    };
+    const enc = encodeState({ a: 1, b: "hello", u: "\u2192" });
+    check(!/[+/=]/.test(enc), "URL state encoding is base64url (no + / =)");
+    loc.search = "?box=" + enc;
+    const dec = decodeState<{ a: number; b: string; u: string }>("box");
+    check(
+      !!dec && dec.a === 1 && dec.b === "hello" && dec.u === "\u2192",
+      "URL state round-trips JSON including unicode"
+    );
+    check(decodeState("missing") === null, "missing URL state decodes to null");
+    check(
+      decodeState<{ a: number }>("box")?.a === 1,
+      "URL state decodes by parameter name"
+    );
+    const shared = shareUrl("box", { a: 2 });
+    check(
+      shared.includes("x=1") &&
+        shared.includes("#frag") &&
+        shared.includes("box="),
+      "share URL keeps other query params and the hash"
+    );
+    syncUrlState("box", { a: 3 });
+    check(
+      loc.search.includes("x=1") &&
+        decodeState<{ a: number }>("box")?.a === 3,
+      "syncUrlState replaces the parameter in place"
+    );
+    syncUrlState("box", null, false);
+    check(
+      loc.search === "?x=1",
+      "syncUrlState(…, false) removes only the settings parameter"
+    );
+  }
 
   console.log(failures === 0 ? "\nALL TESTS PASSED" : `\n${failures} TEST(S) FAILED`);
   process.exit(failures === 0 ? 0 : 1);

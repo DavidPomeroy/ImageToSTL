@@ -3,7 +3,12 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolNav from "@/components/ToolNav";
-import { Card, SectionHeading, ResetButton } from "@/components/Inputs";
+import {
+  Card,
+  SectionHeading,
+  ResetButton,
+  CopyLinkButton,
+} from "@/components/Inputs";
 import { useStoredState } from "@/components/useStoredState";
 import DrawersControls, {
   type DrawersControlValues,
@@ -110,9 +115,10 @@ function DrawersPreview2D({
 
 
 export default function DrawersPage() {
-  const [cfg, setCfg, resetCfg] = useStoredState<DrawersControlValues>(
+  const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<DrawersControlValues>(
     "drawers.cfg",
-    DEFAULT_CFG
+    DEFAULT_CFG,
+    "drawers"
   );
   const patch = useCallback(
     (p: Partial<DrawersControlValues>) => setCfg((c) => ({ ...c, ...p })),
@@ -443,6 +449,7 @@ export default function DrawersPage() {
                 <SectionHeading>Drawer cabinet settings</SectionHeading>
                 <div className="flex items-center gap-3">
                   {processing && <Spinner label="Updating…" />}
+                  <CopyLinkButton getUrl={shareCfg} />
                   <ResetButton onClick={resetCfg} />
                 </div>
               </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { rgbToHex, type RGB } from "@/lib/quantize";
@@ -113,6 +113,8 @@ export default function PreviewGeneric({
   const containerRef = useRef<HTMLDivElement>(null);
   const ctxRef = useRef<SceneCtx | null>(null);
   const fittedFor = useRef(-1);
+  /** Largest model dimension from the last build, for "Reset view". */
+  const fitDims = useRef<{ maxDim: number } | null>(null);
   const orbitRef = useRef(0);
   /** Live slide state: `t` is linear 0..1 progress, eased when applied. */
   const slideRef = useRef<{
@@ -380,6 +382,7 @@ export default function PreviewGeneric({
 
     group.position.set(-centerMm.x, 0, centerMm.y);
     const maxDim = Math.max(bboxMm.x, bboxMm.y, bboxMm.z, 10);
+    fitDims.current = { maxDim };
     ctx.grid.scale.setScalar(maxDim / 200);
 
     // drop the selection if the model now has fewer objects
@@ -405,6 +408,26 @@ export default function PreviewGeneric({
       aimAt(ctx, orbitRef.current);
     }
   }, [objects, bboxMm, centerMm, fitNonce]);
+
+  // Frame the whole model again — same framing as the automatic fit on load
+  // or when the parent bumps `fitNonce`.
+  const fitView = useCallback(() => {
+    const ctx = ctxRef.current;
+    const dims = fitDims.current;
+    if (!ctx || !dims) return;
+    const { camera, controls, targets } = ctx;
+    orbitRef.current = 0;
+    setOrbit(0);
+    const dist =
+      (dims.maxDim / (2 * Math.tan((camera.fov * Math.PI) / 360))) * 1.45;
+    camera.position.set(dist * 0.72, dist * 0.6, dist * 0.85);
+    camera.near = Math.max(0.1, dist / 200);
+    camera.far = dist * 20;
+    camera.updateProjectionMatrix();
+    const center = targets[0]?.center;
+    if (center) controls.target.copy(center);
+    controls.update();
+  }, []);
 
   // re-centre when the user picks a different orbit target
   useEffect(() => {
@@ -442,6 +465,14 @@ export default function PreviewGeneric({
             className="h-5 w-6 cursor-pointer rounded border border-zinc-600 bg-transparent p-0"
           />
         </label>
+        <button
+          type="button"
+          onClick={fitView}
+          title="Frame the model (reset the camera)"
+          className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-400 transition-colors hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+        >
+          Reset view
+        </button>
         <button
           type="button"
           aria-pressed={spin}

@@ -3,7 +3,12 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ToolNav from "@/components/ToolNav";
-import { Card, SectionHeading, ResetButton } from "@/components/Inputs";
+import {
+  Card,
+  SectionHeading,
+  ResetButton,
+  CopyLinkButton,
+} from "@/components/Inputs";
 import { useStoredState } from "@/components/useStoredState";
 import Dropzone from "@/components/Dropzone";
 import CoasterControls, {
@@ -52,9 +57,10 @@ const DEFAULT_CFG: CoasterControlValues = {
 };
 
 export default function CoasterPage() {
-  const [cfg, setCfg, resetCfg] = useStoredState<CoasterControlValues>(
+  const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<CoasterControlValues>(
     "coaster.cfg",
-    DEFAULT_CFG
+    DEFAULT_CFG,
+    "coaster"
   );
   const patch = useCallback(
     (p: Partial<CoasterControlValues>) => setCfg((c) => ({ ...c, ...p })),
@@ -225,7 +231,10 @@ export default function CoasterPage() {
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
                 <SectionHeading>2 · Coaster</SectionHeading>
-                <ResetButton onClick={resetCfg} />
+                <div className="flex items-center gap-2">
+                  <CopyLinkButton getUrl={shareCfg} />
+                  <ResetButton onClick={resetCfg} />
+                </div>
               </div>
               <CoasterControls v={cfg} onChange={patch} />
             </Card>

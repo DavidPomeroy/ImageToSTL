@@ -6,7 +6,12 @@ import { useRouter } from "next/navigation";
 import Dropzone from "@/components/Dropzone";
 import Controls from "@/components/Controls";
 import ToolNav from "@/components/ToolNav";
-import { Card, SectionHeading, ResetButton } from "@/components/Inputs";
+import {
+  Card,
+  SectionHeading,
+  ResetButton,
+  CopyLinkButton,
+} from "@/components/Inputs";
 import PaletteEditor from "@/components/PaletteEditor";
 import Preview2D from "@/components/Preview2D";
 import PrintSummary from "@/components/PrintSummary";
@@ -26,6 +31,7 @@ import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { saveFramePrefill, FRAME_SHAPE_TYPES } from "@/lib/framePrefill";
 import { saveBoxPrefill, BOX_SHAPE_TYPES } from "@/lib/boxPrefill";
 import { saveBlob } from "@/lib/download";
+import { decodeState, shareUrl, syncUrlState } from "@/lib/urlState";
 
 const Preview3D = dynamic(() => import("@/components/Preview3D"), {
   ssr: false,
@@ -123,9 +129,15 @@ export default function Home() {
 
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(IMAGE_SETTINGS_KEY);
-      if (raw) {
-        const s = JSON.parse(raw) as Record<string, unknown>;
+      const fromUrl = decodeState<Record<string, unknown>>("image");
+      const raw = fromUrl
+        ? null
+        : window.localStorage.getItem(IMAGE_SETTINGS_KEY);
+      const stored =
+        fromUrl ??
+        (raw ? (JSON.parse(raw) as Record<string, unknown>) : null);
+      if (stored) {
+        const s = stored;
         if (isPrintMode(s.mode)) setMode(s.mode);
         const setNum = (key: string, set: (v: number) => void) => {
           const v = s[key];
@@ -167,17 +179,26 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** Serialized snapshot last seen, so plain visits don't rewrite the URL. */
+  const lastSnapshot = useRef<string | null>(null);
   useEffect(() => {
     if (!settingsHydrated) return;
+    const next = JSON.stringify(settingsSnapshot);
     try {
-      window.localStorage.setItem(
-        IMAGE_SETTINGS_KEY,
-        JSON.stringify(settingsSnapshot)
-      );
+      window.localStorage.setItem(IMAGE_SETTINGS_KEY, next);
     } catch {
       /* storage may be unavailable */
     }
+    if (lastSnapshot.current !== null && lastSnapshot.current !== next) {
+      syncUrlState("image", settingsSnapshot);
+    }
+    lastSnapshot.current = next;
   }, [settingsHydrated, settingsSnapshot]);
+
+  const getShareUrl = useCallback(
+    () => shareUrl("image", settingsSnapshot),
+    [settingsSnapshot]
+  );
 
   const resetSettings = useCallback(() => {
     setMode("mosaic");
@@ -534,6 +555,7 @@ export default function Home() {
                 <SectionHeading>2 · Print settings</SectionHeading>
                 <div className="flex items-center gap-3">
                   {processing && <Spinner label="Updating…" />}
+                  <CopyLinkButton getUrl={getShareUrl} />
                   <ResetButton onClick={resetSettings} />
                 </div>
               </div>
@@ -883,13 +905,6 @@ export default function Home() {
                         hint="Rebuilding the meshes for your new settings."
                       />
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setFitNonce((n) => n + 1)}
-                      className="absolute right-3 top-3 rounded-lg border border-zinc-700 bg-zinc-900/80 px-3 py-1.5 text-xs text-zinc-300 backdrop-blur transition-colors hover:bg-zinc-800"
-                    >
-                      Reset view
-                    </button>
                     <span className="pointer-events-none absolute bottom-3 left-3 text-xs text-zinc-500">
                       Drag to orbit · scroll to zoom
                     </span>

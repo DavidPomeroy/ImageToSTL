@@ -3,8 +3,13 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ToolNav from "@/components/ToolNav";
-import { SectionHeading, ResetButton } from "@/components/Inputs";
+import {
+  SectionHeading,
+  ResetButton,
+  CopyLinkButton,
+} from "@/components/Inputs";
 import { useStoredState } from "@/components/useStoredState";
+import { encodeState } from "@/lib/urlState";
 import LabelControls, { type LabelSettings } from "@/components/LabelControls";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import PrintSummary from "@/components/PrintSummary";
@@ -155,16 +160,25 @@ function AlignPicker({
 export default function LabelPage() {
   const [settings, setSettings, resetSettings] = useStoredState<LabelSettings>(
     "label.settings",
-    DEFAULT_SETTINGS
+    DEFAULT_SETTINGS,
+    "label"
   );
   const [entries, setEntries] = useStoredState<LabelEntry[]>(
     "label.entries",
-    () => [DEFAULT_ENTRY]
+    () => [DEFAULT_ENTRY],
+    "labels"
   );
   const patchSettings = useCallback(
     (p: Partial<LabelSettings>) => setSettings((c) => ({ ...c, ...p })),
     []
   );
+
+  const getShareUrl = useCallback(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("label", encodeState(settings));
+    url.searchParams.set("labels", encodeState(entries));
+    return url.href;
+  }, [settings, entries]);
 
   const [customFamily, setCustomFamily] = useState<string | null>(null);
   const [fontLoading, setFontLoading] = useState(false);
@@ -490,7 +504,10 @@ export default function LabelPage() {
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <SectionHeading>Label settings</SectionHeading>
-                <ResetButton onClick={resetSettings} />
+                <div className="flex items-center gap-2">
+                  <CopyLinkButton getUrl={getShareUrl} />
+                  <ResetButton onClick={resetSettings} />
+                </div>
               </div>
               <LabelControls v={settings} onChange={patchSettings} />
             </div>

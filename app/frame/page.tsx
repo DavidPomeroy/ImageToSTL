@@ -8,6 +8,7 @@ import {
   SectionHeading,
   ResetButton,
   PrefillNotice,
+  CopyLinkButton,
 } from "@/components/Inputs";
 import { useStoredState } from "@/components/useStoredState";
 import FrameControls, {
@@ -95,9 +96,10 @@ function FramePreview2D({
 }
 
 export default function FramePage() {
-  const [cfg, setCfg, resetCfg] = useStoredState<FrameControlValues>(
+  const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<FrameControlValues>(
     "frame.cfg",
-    DEFAULT_CFG
+    DEFAULT_CFG,
+    "frame"
   );
   const patch = useCallback(
     (p: Partial<FrameControlValues>) => setCfg((c) => ({ ...c, ...p })),
@@ -254,6 +256,7 @@ export default function FramePage() {
                 <SectionHeading>Frame settings</SectionHeading>
                 <div className="flex items-center gap-3">
                   {processing && <Spinner label="Updating…" />}
+                  <CopyLinkButton getUrl={shareCfg} />
                   <ResetButton onClick={resetCfg} />
                 </div>
               </div>

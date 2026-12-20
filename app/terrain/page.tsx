@@ -3,7 +3,12 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolNav from "@/components/ToolNav";
-import { Card, SectionHeading, ResetButton } from "@/components/Inputs";
+import {
+  Card,
+  SectionHeading,
+  ResetButton,
+  CopyLinkButton,
+} from "@/components/Inputs";
 import { useStoredState } from "@/components/useStoredState";
 import Dropzone from "@/components/Dropzone";
 import TerrainControls, {
@@ -95,9 +100,10 @@ const DEFAULT_CFG: TerrainControlValues = {
 const PREVIEW_MAX = 128;
 
 export default function TerrainPage() {
-  const [cfg, setCfg, resetCfg] = useStoredState<TerrainControlValues>(
+  const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<TerrainControlValues>(
     "terrain.cfg",
-    DEFAULT_CFG
+    DEFAULT_CFG,
+    "terrain"
   );
   const patch = useCallback(
     (p: Partial<TerrainControlValues>) => setCfg((c) => ({ ...c, ...p })),
@@ -574,6 +580,7 @@ export default function TerrainPage() {
                 <SectionHeading>2 · Terrain settings</SectionHeading>
                 <div className="flex items-center gap-3">
                   {processing && <Spinner label="Updating…" />}
+                  <CopyLinkButton getUrl={shareCfg} />
                   <ResetButton onClick={resetCfg} />
                 </div>
               </div>

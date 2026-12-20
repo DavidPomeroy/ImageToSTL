@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import Dropzone from "@/components/Dropzone";
 import Controls from "@/components/Controls";
 import ToolNav from "@/components/ToolNav";
+import { Card, SectionHeading } from "@/components/Inputs";
 import PaletteEditor from "@/components/PaletteEditor";
 import Preview2D from "@/components/Preview2D";
 import PrintSummary from "@/components/PrintSummary";
@@ -24,6 +25,7 @@ import { curveRadius } from "@/lib/curve";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { saveFramePrefill, FRAME_SHAPE_TYPES } from "@/lib/framePrefill";
 import { saveBoxPrefill, BOX_SHAPE_TYPES } from "@/lib/boxPrefill";
+import { saveBlob } from "@/lib/download";
 
 const Preview3D = dynamic(() => import("@/components/Preview3D"), {
   ssr: false,
@@ -41,17 +43,6 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
     return () => clearTimeout(t);
   }, [value, delayMs]);
   return v;
-}
-
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export default function Home() {
@@ -84,6 +75,8 @@ export default function Home() {
   const [borderMm, setBorderMm] = useState(0);
   const [curveDeg, setCurveDeg] = useState(0);
   const [busy, setBusy] = useState<"3mf" | "stl" | null>(null);
+  /** Set when an uploaded file cannot be decoded as an image. */
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Regenerating the plate after a settings change is heavy (quantization +
   // mesh building), so it is computed asynchronously with a loading indicator
@@ -104,6 +97,7 @@ export default function Home() {
   const debouncedShapePos = useDebouncedValue(shapePos, 120);
 
   const onFile = useCallback((file: File) => {
+    setUploadError(null);
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -115,7 +109,12 @@ export default function Home() {
       });
       setFitNonce((n) => n + 1);
     };
-    img.onerror = () => URL.revokeObjectURL(url);
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      setUploadError(
+        `Couldn’t read “${file.name}” — try a PNG, JPG or WebP image.`
+      );
+    };
     img.src = url;
   }, []);
 
@@ -343,31 +342,36 @@ export default function Home() {
         <header className="mb-8">
           <ToolNav active="/" />
           <h1 className="text-3xl font-bold tracking-tight">
-            Image <span className="text-zinc-500">→</span> 4-Color 3D Print
+            Image <span className="text-zinc-500">→</span> Multi-Color 3D Print
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-zinc-400">
-            Upload an image and turn it into a 4-color, 5&nbsp;mm deep
-            3D-printable plate — flat multi-material mosaic, HueForge-style
-            layered relief, single-filament lithophane, or full-color CMYK
-            lithophane. Exports as 3MF or STL, ready for Bambu Studio or
-            PrusaSlicer. Everything runs locally in your browser.
+            Upload an image and turn it into a multi-colour 3D-printable
+            plate (2–16 filaments, 5&nbsp;mm deep by default) — flat
+            multi-material mosaic, HueForge-style layered relief,
+            single-filament lithophane, or full-colour CMYK lithophane. Exports
+            as 3MF or STL, ready for Bambu Studio or PrusaSlicer. Everything
+            runs locally in your browser.
           </p>
         </header>
 
         <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
           <aside className="space-y-6">
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
-              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">
+            <Card>
+              <SectionHeading className="mb-3">
                 1 · Upload image
-              </h2>
-              <Dropzone onFile={onFile} fileName={image ? imageName : null} />
-            </section>
+              </SectionHeading>
+              <Dropzone
+                onFile={onFile}
+                fileName={image ? imageName : null}
+                error={uploadError}
+              />
+            </Card>
 
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
+            <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
+                <SectionHeading>
                   2 · Print settings
-                </h2>
+                </SectionHeading>
                 {processing && <Spinner label="Updating…" />}
               </div>
               <Controls
@@ -417,15 +421,15 @@ export default function Home() {
                 onBorderMm={setBorderMm}
                 onCurveDeg={setCurveDeg}
               />
-            </section>
+            </Card>
 
             {processed && (mode === "mosaic" || mode === "layered") && (
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
-                <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">
+              <Card>
+                <SectionHeading className="mb-3">
                   {mode === "layered"
                     ? "3 · Filament stack (bottom → top)"
                     : "3 · Filament colors"}
-                </h2>
+                </SectionHeading>
                 <PaletteEditor
                   palette={palette}
                   counts={counts}
@@ -441,14 +445,14 @@ export default function Home() {
                   }
                   onAuto={regeneratePalette}
                 />
-              </section>
+              </Card>
             )}
 
             {processed && mode === "cmyk" && (
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
-                <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">
+              <Card>
+                <SectionHeading className="mb-3">
                   3 · Filaments (print order)
-                </h2>
+                </SectionHeading>
                 <ul className="space-y-2">
                   {[
                     ["Cyan", "#00aeef", "color layer · bottom"],
@@ -477,7 +481,7 @@ export default function Home() {
                   Load the 4 filaments into your AMS/MMU and assign each part
                   to its matching extruder — the slicer handles all swaps.
                 </p>
-              </section>
+              </Card>
             )}
           </aside>
 
@@ -498,7 +502,7 @@ export default function Home() {
                 ) : (
                   <>
                 <svg
-                  className="mb-4 h-10 w-10 text-zinc-600"
+                  className="mb-4 h-10 w-10 text-zinc-400"
                   fill="none"
                   viewBox="0 0 24 24"
                   stroke="currentColor"
@@ -526,7 +530,7 @@ export default function Home() {
                   </li>
                   <li>
                     <span className="text-emerald-400">2 —</span> It is shrunk
-                    down and reduced to 4 filament colors
+                    down and reduced to 2–16 filament colors
                   </li>
                   <li>
                     <span className="text-emerald-400">3 —</span> Download a 3MF
@@ -811,7 +815,7 @@ export default function Home() {
                       Copy settings to Box → 3D
                     </button>
                   </div>
-                  <p className="mt-3 text-xs leading-relaxed text-zinc-600">
+                  <p className="mt-3 text-xs leading-relaxed text-zinc-400">
                     Bambu Studio: on import, confirm the color-mapping dialog
                     (standard 3MF color import) to assign each part its
                     filament — parts also carry extruder metadata so the
@@ -824,7 +828,7 @@ export default function Home() {
           </section>
         </div>
 
-        <footer className="mt-10 text-center text-xs text-zinc-600">
+        <footer className="mt-10 text-center text-xs text-zinc-400">
           Runs entirely in your browser — your images never leave your device.
         </footer>
       </div>

@@ -9,27 +9,18 @@ import TextControls, {
   type TextControlValues,
 } from "@/components/TextControls";
 import ToolNav from "@/components/ToolNav";
+import { Card, SectionHeading } from "@/components/Inputs";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTLZip } from "@/lib/exporters";
 import { rgbToHex } from "@/lib/quantize";
 import { buildTextSign, type TextSignResult } from "@/lib/textSign";
+import { saveBlob } from "@/lib/download";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
   loading: () => <div className="flex h-full w-full items-center justify-center text-sm text-zinc-500">Loading 3D preview…</div>,
 });
-
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [v, setV] = useState(value);
@@ -63,6 +54,7 @@ export default function TextPage() {
   const [result, setResult] = useState<TextSignResult | null>(null);
   const [processing, setProcessing] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
+  const [buildError, setBuildError] = useState<string | null>(null);
 
   const patch = useCallback((p: Partial<TextControlValues>) => setCfg((c) => ({ ...c, ...p })), []);
 
@@ -107,10 +99,14 @@ export default function TextPage() {
           debCfg.bg,
           debCfg.fg,
         );
+        setBuildError(null);
         setResult(r);
       } catch (e) {
         console.error(e);
         setResult(null);
+        setBuildError(
+          "Couldn’t build the sign with these settings — try a shorter line of text or a different font."
+        );
       } finally {
         setProcessing(false);
         setShowLoading(false);
@@ -236,19 +232,27 @@ export default function TextPage() {
         </header>
         <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
           <aside className="space-y-6">
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
-              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">1 · Your text</h2>
+            <Card>
+              <SectionHeading className="mb-3">1 · Your text</SectionHeading>
               <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Hello" style={{ fontFamily: effFamily }} className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-2xl text-zinc-100 focus:border-emerald-500/60 focus:outline-none" />
-            </section>
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
+            </Card>
+            <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">2 · Font and colours</h2>
+                <SectionHeading>2 · Font and colours</SectionHeading>
                 {(processing || !fontReady) && <Spinner label="Updating…" />}
               </div>
               <TextControls v={cfg} onChange={patch} onUploadFont={onUploadFont} fontLoading={fontLoading} />
-            </section>
+            </Card>
           </aside>
           <section className="min-w-0">
+            {buildError && (
+              <p
+                role="alert"
+                className="mb-4 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-300"
+              >
+                {buildError}
+              </p>
+            )}
             {result ? (
               <>
                 <div className="space-y-6">
@@ -312,11 +316,11 @@ export default function TextPage() {
                 </div>
               </>
             ) : (
-              <div className="flex h-64 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 text-sm text-zinc-500">{fontLoading || !fontReady ? "Loading font…" : "Building…"}</div>
+              <div className="flex h-64 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 text-sm text-zinc-500">{fontLoading || !fontReady ? "Loading font…" : buildError ? "No model — see the message above." : "Building…"}</div>
             )}
           </section>
         </div>
-        <footer className="mt-10 text-center text-xs text-zinc-600">Runs entirely in your browser — uploaded fonts never leave your device.</footer>
+        <footer className="mt-10 text-center text-xs text-zinc-400">Runs entirely in your browser — uploaded fonts never leave your device.</footer>
       </div>
     </main>
   );

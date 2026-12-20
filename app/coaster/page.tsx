@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ToolNav from "@/components/ToolNav";
+import { Card, SectionHeading } from "@/components/Inputs";
 import Dropzone from "@/components/Dropzone";
 import CoasterControls, {
   type CoasterControlValues,
@@ -15,6 +16,7 @@ import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { downscaleImageData } from "@/lib/pipeline";
 import { buildCoaster, type CoasterResult } from "@/lib/coaster";
 import { autoPalette, collectPixels, type RGB } from "@/lib/quantize";
+import { saveBlob } from "@/lib/download";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
@@ -24,17 +26,6 @@ const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
     </div>
   ),
 });
-
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [v, setV] = useState(value);
@@ -217,28 +208,28 @@ export default function CoasterPage() {
 
         <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
           <aside className="space-y-6">
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
+            <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
+                <SectionHeading>
                   1 · Upload image
-                </h2>
+                </SectionHeading>
                 {processing && <Spinner label="Updating…" />}
               </div>
               <Dropzone onFile={onFile} fileName={image ? imageName : null} />
-            </section>
+            </Card>
 
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
-              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">
+            <Card>
+              <SectionHeading className="mb-3">
                 2 · Coaster
-              </h2>
+              </SectionHeading>
               <CoasterControls v={cfg} onChange={patch} />
-            </section>
+            </Card>
 
             {cfg.mode === "mosaic" && palette.length > 0 && (
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
-                <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">
+              <Card>
+                <SectionHeading className="mb-3">
                   3 · Colours
-                </h2>
+                </SectionHeading>
                 <PaletteEditor
                   palette={palette}
                   counts={counts}
@@ -248,7 +239,7 @@ export default function CoasterPage() {
                   }
                   onAuto={regeneratePalette}
                 />
-              </section>
+              </Card>
             )}
           </aside>
 
@@ -373,7 +364,7 @@ export default function CoasterPage() {
           </section>
         </div>
 
-        <footer className="mt-10 text-center text-xs text-zinc-600">
+        <footer className="mt-10 text-center text-xs text-zinc-400">
           Runs entirely in your browser — your images never leave your device.
         </footer>
       </div>

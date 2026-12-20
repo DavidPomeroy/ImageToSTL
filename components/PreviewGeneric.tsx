@@ -127,6 +127,8 @@ export default function PreviewGeneric({
   const [glError, setGlError] = useState(false);
   /** 0 = whole model ("world space"); 1..n = the part at that index. */
   const [orbit, setOrbit] = useState(0);
+  /** Auto-rotate: stops on the first drag; the Spin button resumes it. */
+  const [spin, setSpin] = useState(true);
 
   // only parts with geometry can be orbited around
   const objects = useMemo(
@@ -166,6 +168,7 @@ export default function PreviewGeneric({
     controls.autoRotateSpeed = 1.1;
     controls.addEventListener("start", () => {
       controls.autoRotate = false;
+      setSpin(false);
     });
 
     scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.15));
@@ -312,6 +315,12 @@ export default function PreviewGeneric({
     }
   }, [worldColor]);
 
+  // auto-rotate toggle (the render loop reads controls.autoRotate)
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (ctx) ctx.controls.autoRotate = spin;
+  }, [spin]);
+
   // keep the slide target up to date — the render loop applies it, so toggling
   // it never rebuilds geometry
   useEffect(() => {
@@ -433,6 +442,19 @@ export default function PreviewGeneric({
             className="h-5 w-6 cursor-pointer rounded border border-zinc-600 bg-transparent p-0"
           />
         </label>
+        <button
+          type="button"
+          aria-pressed={spin}
+          onClick={() => setSpin((v) => !v)}
+          title="Auto-rotate the view"
+          className={`rounded border px-1.5 py-0.5 text-xs transition-colors ${
+            spin
+              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+              : "border-zinc-700 text-zinc-400 hover:text-zinc-200"
+          }`}
+        >
+          Spin
+        </button>
         {objects.length > 1 && (
           <label className="flex items-center gap-1.5" title="Orbit around">
             <span className="text-zinc-400">Orbit</span>

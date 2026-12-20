@@ -1,3 +1,5 @@
+import { emitToast } from "./toast";
+
 /** Trigger a browser download for a Blob. Shared by every tool. */
 export function saveBlob(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
@@ -8,6 +10,8 @@ export function saveBlob(blob: Blob, name: string): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  // Confirmation pill, rendered by <ToastHost/> in the root layout.
+  emitToast(`Saved ${name}`);
 }
 
 /** Save a plain-text file (print card, swap plan). */

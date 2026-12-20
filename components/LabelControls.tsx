@@ -9,7 +9,10 @@ export interface LabelSettings {
   plateMm: number;
   textMm: number;
   textStyle: "raised" | "engraved";
-  marginMm: number;
+  /** Inset from the left / right edges for the text rows (mm). */
+  marginXMm: number;
+  /** Inset from the top / bottom edges for the text rows (mm). */
+  marginYMm: number;
   plateColor: RGB;
   textColor: RGB;
 }
@@ -29,6 +32,7 @@ export default function LabelControls({
             key={s}
             type="button"
             onClick={() => onChange({ textStyle: s })}
+            aria-pressed={v.textStyle === s}
             className={`flex-1 rounded-lg border px-3 py-2 text-sm capitalize transition-colors ${
               v.textStyle === s
                 ? "border-emerald-500/40 bg-emerald-500/15 font-medium text-emerald-300"
@@ -51,13 +55,14 @@ export default function LabelControls({
       <Slider
         label={v.textStyle === "raised" ? "Text thickness" : "Engrave depth"}
         value={v.textMm}
-        min={0.4}
+        min={0.2}
         max={v.textStyle === "raised" ? 4 : Math.max(0.5, v.plateMm - 0.4)}
         step={0.1}
         unit=" mm"
         onChange={(textMm) => onChange({ textMm })}
       />
-      <Slider label="Text margin" value={v.marginMm} min={1} max={15} step={0.5} unit=" mm" onChange={(marginMm) => onChange({ marginMm })} />
+      <Slider label="Text margin (left / right)" value={v.marginXMm} min={1} max={15} step={0.5} unit=" mm" onChange={(marginXMm) => onChange({ marginXMm })} />
+      <Slider label="Text margin (top / bottom)" value={v.marginYMm} min={1} max={15} step={0.5} unit=" mm" onChange={(marginYMm) => onChange({ marginYMm })} />
 
       <div className="space-y-2">
         <Swatch label="Label colour" color={v.plateColor} onChange={(plateColor) => onChange({ plateColor })} />

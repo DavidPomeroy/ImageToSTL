@@ -15,14 +15,18 @@ const TABS: { href: string; label: string; experimental?: boolean }[] = [
   { href: "/terrain", label: "Terrain → 3D", experimental: true },
 ];
 
-/** Shared top navigation across the three tools. */
+/** Shared top navigation across every tool. */
 export default function ToolNav({ active }: { active: string }) {
   return (
-    <nav className="mb-4 flex flex-wrap items-start gap-2 text-sm">
+    <nav
+      aria-label="Tools"
+      className="mb-4 flex flex-wrap items-start gap-2 text-sm"
+    >
       {TABS.map((t) =>
         t.href === active ? (
           <span
             key={t.href}
+            aria-current="page"
             className="rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 font-medium text-emerald-300"
           >
             {t.label}
@@ -36,7 +40,7 @@ export default function ToolNav({ active }: { active: string }) {
           <Link
             key={t.href}
             href={t.href}
-            className="rounded-lg border border-zinc-800 px-3 py-1.5 text-zinc-400 transition-colors hover:bg-zinc-900 hover:text-zinc-200"
+            className="rounded-lg border border-zinc-800 px-3 py-1.5 text-zinc-400 transition-colors hover:bg-zinc-900 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
           >
             {t.label}
             {t.experimental && (

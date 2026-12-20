@@ -29,6 +29,8 @@ interface SummaryPart {
 interface Issue {
   severity: "warn" | "info";
   text: string;
+  /** Optional one-click fix shown next to the message. */
+  action?: { label: string; run: () => void };
 }
 
 /**
@@ -53,7 +55,7 @@ export default function PrintSummary({
   notes?: string[];
   className?: string;
 }) {
-  const { profile } = usePrintProfile();
+  const { profile, setProfile } = usePrintProfile();
   const [copied, setCopied] = useState(false);
 
   const check = useMemo(
@@ -190,18 +192,25 @@ export default function PrintSummary({
       }
     }
     if (Math.abs(processed.layerHeight - profile.layerHeightMm) > 1e-6) {
+      const snapped = processed.layerHeight;
       issues.push({
-        severity: "info",
-        text: `Bands were snapped to ${processed.layerHeight.toFixed(
+        severity: "warn",
+        text: `Bands were snapped to ${snapped.toFixed(
           2
         )} mm but the printer profile says ${profile.layerHeightMm.toFixed(
           2
-        )} mm — slice at ${processed.layerHeight.toFixed(
-          2
-        )} mm or align the profile.`,
+        )} mm — slice at ${snapped.toFixed(2)} mm or align the profile.`,
+        action: {
+          label: `Use ${snapped.toFixed(2)} mm in profile`,
+          run: () =>
+            setProfile({ ...profile, layerHeightMm: snapped, id: "custom" }),
+        },
       });
     }
   }
+
+  const warnings = issues.filter((i) => i.severity === "warn");
+  const infos = issues.filter((i) => i.severity === "info");
 
   if (parts.length === 0) return null;
 
@@ -231,9 +240,22 @@ export default function PrintSummary({
       className={`${className} rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4`}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
-          Print check
-        </h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
+            Print check
+          </h3>
+          <span
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+              warnings.length > 0
+                ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+            }`}
+          >
+            {warnings.length > 0
+              ? `${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
+              : "All clear"}
+          </span>
+        </div>
         <div className="flex flex-wrap gap-2">
           {(processed || plan.length > 0) && (
             <button
@@ -301,21 +323,44 @@ export default function PrintSummary({
         </p>
       )}
 
-      {issues.length > 0 && (
+      {warnings.length > 0 && (
         <ul className="mt-3 space-y-1">
-          {issues.map((issue, i) => (
+          {warnings.map((issue, i) => (
             <li
               key={i}
-              className={`rounded-lg border px-3 py-1.5 text-xs leading-relaxed ${
-                issue.severity === "warn"
-                  ? "border-amber-500/20 bg-amber-500/5 text-amber-300/90"
-                  : "border-zinc-700/50 bg-zinc-950/40 text-zinc-400"
-              }`}
+              className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-1.5 text-xs leading-relaxed text-amber-300/90"
             >
               {issue.text}
+              {issue.action && (
+                <button
+                  type="button"
+                  onClick={() => issue.action?.run()}
+                  className="ml-2 rounded border border-amber-400/40 px-2 py-0.5 text-[11px] font-medium text-amber-200 transition-colors hover:bg-amber-400/10"
+                >
+                  {issue.action.label}
+                </button>
+              )}
             </li>
           ))}
         </ul>
+      )}
+
+      {infos.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs text-zinc-400 transition-colors hover:text-zinc-200">
+            Notes ({infos.length})
+          </summary>
+          <ul className="mt-1.5 space-y-1">
+            {infos.map((issue, i) => (
+              <li
+                key={i}
+                className="rounded-lg border border-zinc-700/50 bg-zinc-950/40 px-3 py-1.5 text-xs leading-relaxed text-zinc-400"
+              >
+                {issue.text}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
 

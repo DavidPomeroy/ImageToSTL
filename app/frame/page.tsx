@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolNav from "@/components/ToolNav";
+import { Card, SectionHeading } from "@/components/Inputs";
 import FrameControls, {
   type FrameControlValues,
 } from "@/components/FrameControls";
@@ -12,6 +13,7 @@ import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { buildFrame, type FrameResult } from "@/lib/frame";
 import { curveRadius } from "@/lib/curve";
 import { takeFramePrefill } from "@/lib/framePrefill";
+import { saveBlob } from "@/lib/download";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
@@ -21,17 +23,6 @@ const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
     </div>
   ),
 });
-
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [v, setV] = useState(value);
@@ -239,15 +230,15 @@ export default function FramePage() {
 
         <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
           <aside className="space-y-6">
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
+            <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
+                <SectionHeading>
                   Frame settings
-                </h2>
+                </SectionHeading>
                 {processing && <Spinner label="Updating…" />}
               </div>
               <FrameControls v={cfg} onChange={patch} />
-            </section>
+            </Card>
           </aside>
 
           <section>
@@ -374,7 +365,7 @@ export default function FramePage() {
           </section>
         </div>
 
-        <footer className="mt-10 text-center text-xs text-zinc-600">
+        <footer className="mt-10 text-center text-xs text-zinc-400">
           Runs entirely in your browser — nothing leaves your device.
         </footer>
       </div>

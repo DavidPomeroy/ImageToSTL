@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolNav from "@/components/ToolNav";
+import { Card, SectionHeading } from "@/components/Inputs";
 import Dropzone from "@/components/Dropzone";
 import TerrainControls, {
   DEFAULT_BAND_COLORS,
@@ -33,6 +34,7 @@ import {
   type ElevationRaster,
 } from "@/lib/terrainTiles";
 import { bboxFromCenter, type LatLng } from "@/lib/geo";
+import { saveBlob } from "@/lib/download";
 
 const MapPicker = dynamic(() => import("@/components/MapPicker"), {
   ssr: false,
@@ -51,17 +53,6 @@ const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
     </div>
   ),
 });
-
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [v, setV] = useState(value);
@@ -518,11 +509,11 @@ export default function TerrainPage() {
 
         <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
           <aside className="space-y-6">
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
+            <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
+                <SectionHeading>
                   {cfg.source === "map" ? "1 · Pick location" : "1 · Upload heightmap"}
-                </h2>
+                </SectionHeading>
                 {rasterBusy && <Spinner label="Loading tiles…" />}
               </div>
               {cfg.source === "map" ? (
@@ -572,19 +563,19 @@ export default function TerrainPage() {
                   {raster.minM.toFixed(0)}–{raster.maxM.toFixed(0)} m
                 </p>
               )}
-            </section>
+            </Card>
 
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
+            <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
+                <SectionHeading>
                   2 · Terrain settings
-                </h2>
+                </SectionHeading>
                 {processing && <Spinner label="Updating…" />}
               </div>
               <TerrainControls v={cfg} onChange={patch} />
-            </section>
+            </Card>
 
-            <p className="text-xs leading-relaxed text-zinc-600">
+            <p className="text-xs leading-relaxed text-zinc-400">
               Map ©{" "}
               <a
                 href="https://www.openstreetmap.org/copyright"
@@ -741,7 +732,7 @@ export default function TerrainPage() {
           </section>
         </div>
 
-        <footer className="mt-10 text-center text-xs text-zinc-600">
+        <footer className="mt-10 text-center text-xs text-zinc-400">
           Map tiles are fetched from OpenStreetMap and elevation from AWS Terrain
           Tiles — the other tools stay entirely local.
         </footer>

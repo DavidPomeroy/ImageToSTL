@@ -6,22 +6,35 @@ export default function Dropzone({
   onFile,
   fileName,
   note = "PNG · JPG · WebP — transparent areas become empty space",
+  error = null,
 }: {
   onFile: (file: File) => void;
   fileName: string | null;
   /** Optional hint line under the drop zone. */
   note?: string;
+  /** Optional error line (e.g. the image could not be read). */
+  error?: string | null;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
 
   const handleFiles = useCallback(
     (files: FileList | null) => {
       const f = files?.[0];
-      if (f && f.type.startsWith("image/")) onFile(f);
+      if (f && f.type.startsWith("image/")) {
+        setLocalError(null);
+        onFile(f);
+      } else if (f) {
+        setLocalError(
+          `“${f.name}” isn't an image — drop a PNG, JPG or WebP file.`
+        );
+      }
     },
     [onFile]
   );
+
+  const shownError = error ?? localError;
 
   return (
     <button
@@ -37,10 +50,12 @@ export default function Dropzone({
         setDragOver(false);
         handleFiles(e.dataTransfer.files);
       }}
-      className={`flex w-full flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors ${
+      className={`flex w-full flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 ${
         dragOver
           ? "border-emerald-400 bg-emerald-400/10"
-          : "border-zinc-700 bg-zinc-900/40 hover:border-zinc-500"
+          : shownError
+            ? "border-rose-500/50 bg-rose-500/5 hover:border-rose-400/70"
+            : "border-zinc-700 bg-zinc-900/40 hover:border-zinc-500"
       }`}
     >
       <input
@@ -82,6 +97,11 @@ export default function Dropzone({
             {note}
           </span>
         </>
+      )}
+      {shownError && (
+        <span role="alert" className="mt-2 text-xs font-medium text-rose-400">
+          {shownError}
+        </span>
       )}
     </button>
   );

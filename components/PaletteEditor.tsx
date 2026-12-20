@@ -42,6 +42,7 @@ export default function PaletteEditor({
                 />
                 <input
                   type="color"
+                  aria-label={`Filament ${i + 1} colour`}
                   value={rgbToHex(c)}
                   onChange={(e) => onChange(i, hexToRgb(e.target.value))}
                   className="absolute inset-0 h-full w-full cursor-pointer opacity-0"

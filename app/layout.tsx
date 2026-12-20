@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { PrintProfileProvider } from "@/components/ProfileProvider";
+import ToastHost from "@/components/Toast";
 import "./globals.css";
 
 // Self-hosted display fonts (SIL Open Font License). next/font/local handles
@@ -49,7 +50,10 @@ export default function RootLayout({
       className={`${pacifico.variable} ${lobster.variable} ${anton.variable} ${bebas.variable}`}
     >
       <body className="antialiased">
-        <PrintProfileProvider>{children}</PrintProfileProvider>
+        <PrintProfileProvider>
+          {children}
+          <ToastHost />
+        </PrintProfileProvider>
       </body>
     </html>
   );

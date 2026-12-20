@@ -3,12 +3,14 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ToolNav from "@/components/ToolNav";
+import { Card, SectionHeading } from "@/components/Inputs";
 import BadgeControls, { type BadgeControlValues } from "@/components/BadgeControls";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import PrintSummary from "@/components/PrintSummary";
 import { TEXT_FONTS, useFontsReady, useResolvedFontFamily } from "@/components/TextControls";
 import { build3MF, buildSTLZip } from "@/lib/exporters";
 import { buildBadge, type BadgeResult } from "@/lib/badge";
+import { saveBlob } from "@/lib/download";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
@@ -18,17 +20,6 @@ const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
     </div>
   ),
 });
-
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [v, setV] = useState(value);
@@ -262,11 +253,11 @@ export default function BadgePage() {
 
         <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
           <aside className="space-y-6">
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
+            <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
+                <SectionHeading>
                   Design
-                </h2>
+                </SectionHeading>
                 {processing && <Spinner label="Updating…" />}
               </div>
               <BadgeControls
@@ -275,7 +266,7 @@ export default function BadgePage() {
                 onUploadFont={onUploadFont}
                 fontLoading={fontLoading}
               />
-            </section>
+            </Card>
           </aside>
 
           <section>
@@ -401,7 +392,7 @@ export default function BadgePage() {
           </section>
         </div>
 
-        <footer className="mt-10 text-center text-xs text-zinc-600">
+        <footer className="mt-10 text-center text-xs text-zinc-400">
           Runs entirely in your browser — uploaded fonts never leave your device.
         </footer>
       </div>

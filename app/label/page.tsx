@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ToolNav from "@/components/ToolNav";
+import { SectionHeading } from "@/components/Inputs";
 import LabelControls, { type LabelSettings } from "@/components/LabelControls";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import PrintSummary from "@/components/PrintSummary";
@@ -12,11 +13,13 @@ import {
   buildLabel,
   MAX_TEXT_SCALE,
   MIN_TEXT_SCALE,
+  type LabelAlign,
   type LabelResult,
 } from "@/lib/label";
 import { modelBounds } from "@/lib/bounds";
 import { countNonManifoldEdges } from "@/lib/meshCheck";
 import { rgbToHex } from "@/lib/quantize";
+import { saveBlob } from "@/lib/download";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
@@ -29,13 +32,18 @@ const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
 
 interface LabelEntry {
   id: number;
-  textLeft: string;
-  textRight: string;
+  textTop: string;
+  textBottom: string;
+  /** Second text set — drawn in the same rows as the first, with its own alignment. */
+  textTop2: string;
+  textBottom2: string;
   fontIdx: number;
   bold: boolean;
   italic: boolean;
   textScale: number;
   singleFontSize: boolean;
+  align: LabelAlign;
+  align2: LabelAlign;
 }
 
 interface AggResult {
@@ -49,17 +57,6 @@ interface AggResult {
   bboxMm: { x: number; y: number; z: number };
   centerMm: { x: number; y: number };
   warnings: string[];
-}
-
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
@@ -96,28 +93,63 @@ function offsetPositions(positions: number[], dx: number, dy: number) {
 }
 
 const DEFAULT_SETTINGS: LabelSettings = {
-  widthMm: 60,
-  heightMm: 30,
-  plateMm: 3,
-  textMm: 1,
+  widthMm: 34.7,
+  heightMm: 12.5,
+  plateMm: 1,
+  textMm: 0.3,
   textStyle: "raised",
-  marginMm: 4,
+  marginXMm: 1.5,
+  marginYMm: 1,
   plateColor: [37, 99, 235],
   textColor: [245, 245, 245],
 };
 
 const DEFAULT_ENTRY: LabelEntry = {
   id: 1,
-  textLeft: "Left",
-  textRight: "Right",
-  fontIdx: 0,
+  textTop: "Top",
+  textBottom: "Bottom",
+  textTop2: "",
+  textBottom2: "",
+  fontIdx: 6,
   bold: false,
   italic: false,
-  textScale: 0.8,
+  textScale: 1.2,
   singleFontSize: true,
+  align: "center",
+  align2: "center",
 };
 
 let nextId = 2;
+
+function AlignPicker({
+  value,
+  onChange,
+}: {
+  value: LabelAlign;
+  onChange: (a: LabelAlign) => void;
+}) {
+  return (
+    <div>
+      <span className="mb-1 block text-xs text-zinc-400">Alignment</span>
+      <div className="flex gap-1">
+        {(["left", "center", "right"] as const).map((a) => (
+          <button
+            key={a}
+            type="button"
+            onClick={() => onChange(a)}
+            className={`flex-1 rounded-lg border px-2 py-1 text-xs transition-colors ${
+              value === a
+                ? "border-emerald-500/40 bg-emerald-500/15 font-medium text-emerald-300"
+                : "border-zinc-800 text-zinc-400 hover:bg-zinc-900"
+            }`}
+          >
+            {a === "left" ? "Left" : a === "center" ? "Centre" : "Right"}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function LabelPage() {
   const [settings, setSettings] = useState<LabelSettings>(DEFAULT_SETTINGS);
@@ -177,8 +209,10 @@ export default function LabelPage() {
           const row = Math.floor(idx / cols);
           const r = buildLabel(
             {
-              textLeft: entry.textLeft,
-              textRight: entry.textRight,
+              textTop: entry.textTop,
+              textBottom: entry.textBottom,
+              textTop2: entry.textTop2,
+              textBottom2: entry.textBottom2,
               fontFamily: resolveFamily(entry, customFamily, resolvedFamilies),
               bold: entry.bold,
               italic: entry.italic,
@@ -189,7 +223,10 @@ export default function LabelPage() {
               textStyle: debSettings.textStyle,
               textScale: entry.textScale,
               singleFontSize: entry.singleFontSize,
-              marginMm: debSettings.marginMm,
+              marginXMm: debSettings.marginXMm,
+              marginYMm: debSettings.marginYMm,
+              align: entry.align,
+              align2: entry.align2,
               pixelMm: 0.12,
             },
             debSettings.plateColor,
@@ -294,13 +331,17 @@ export default function LabelPage() {
         ...es,
         {
           id: nextId++,
-          textLeft: "",
-          textRight: "",
+          textTop: "",
+          textBottom: "",
+          textTop2: "",
+          textBottom2: "",
           fontIdx: last.fontIdx,
           bold: last.bold,
           italic: last.italic,
           textScale: last.textScale,
           singleFontSize: last.singleFontSize,
+          align: last.align,
+          align2: last.align2,
         },
       ];
     });
@@ -325,8 +366,8 @@ export default function LabelPage() {
   );
 
   const fileBase = useMemo(() => {
-    const t = (entries[0]?.textLeft.trim().split("\n")[0] ||
-      entries[0]?.textRight.trim().split("\n")[0] ||
+    const t = (entries[0]?.textTop.trim().split("\n")[0] ||
+      entries[0]?.textBottom.trim().split("\n")[0] ||
       "label")
       .toLowerCase()
       .replace(/[^a-z0-9-_()#]+/gi, "_")
@@ -427,8 +468,9 @@ export default function LabelPage() {
             Label <span className="text-zinc-500">→</span> 3D
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-zinc-400">
-            A flat rectangular label (or square) with text printed on it — make
-            several at once.{" "}
+            A flat rectangular label (or square) with top and bottom rows of
+            text — plus a second overlapping set so left / right pairs line up.
+            Make several at once.{" "}
             {debSettings.textStyle === "raised"
               ? "Two colours, exported as one 3MF (or an STL zip)."
               : "Single colour, exported as one 3MF (or an STL)."}{" "}
@@ -439,17 +481,17 @@ export default function LabelPage() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,420px)_1fr]">
           <aside className="space-y-6">
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
-              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">
+              <SectionHeading className="mb-3">
                 Label settings
-              </h2>
+              </SectionHeading>
               <LabelControls v={settings} onChange={patchSettings} />
             </div>
 
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
               <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
+                <SectionHeading>
                   Labels ({entries.length})
-                </h2>
+                </SectionHeading>
                 <button
                   type="button"
                   onClick={addEntry}
@@ -486,26 +528,65 @@ export default function LabelPage() {
                     key={entry.id}
                     className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3"
                   >
-                    <div className="mb-2 grid grid-cols-2 gap-2">
+                    <div className="mb-2 space-y-2">
+                      <span className="block text-xs font-medium text-zinc-300">
+                        Text set 1
+                      </span>
                       <textarea
-                        value={entry.textLeft}
+                        value={entry.textTop}
                         onChange={(e) =>
-                          updateEntry(entry.id, { textLeft: e.target.value })
+                          updateEntry(entry.id, { textTop: e.target.value })
                         }
-                        placeholder="Left text (optional)"
+                        placeholder="Top text (optional)"
                         rows={2}
-                        className="resize-none rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200"
+                        className="w-full resize-none rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200"
                       />
                       <textarea
-                        value={entry.textRight}
+                        value={entry.textBottom}
                         onChange={(e) =>
-                          updateEntry(entry.id, { textRight: e.target.value })
+                          updateEntry(entry.id, { textBottom: e.target.value })
                         }
-                        placeholder="Right text (optional)"
+                        placeholder="Bottom text (optional)"
                         rows={2}
-                        className="resize-none rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200"
+                        className="w-full resize-none rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200"
+                      />
+                      <AlignPicker
+                        value={entry.align}
+                        onChange={(align) => updateEntry(entry.id, { align })}
                       />
                     </div>
+
+                    <div className="mb-2 space-y-2">
+                      <span className="block text-xs font-medium text-zinc-300">
+                        Text set 2{" "}
+                        <span className="font-normal text-zinc-500">
+                          (overlaps set 1)
+                        </span>
+                      </span>
+                      <textarea
+                        value={entry.textTop2}
+                        onChange={(e) =>
+                          updateEntry(entry.id, { textTop2: e.target.value })
+                        }
+                        placeholder="Top text (optional)"
+                        rows={2}
+                        className="w-full resize-none rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200"
+                      />
+                      <textarea
+                        value={entry.textBottom2}
+                        onChange={(e) =>
+                          updateEntry(entry.id, { textBottom2: e.target.value })
+                        }
+                        placeholder="Bottom text (optional)"
+                        rows={2}
+                        className="w-full resize-none rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200"
+                      />
+                      <AlignPicker
+                        value={entry.align2}
+                        onChange={(align2) => updateEntry(entry.id, { align2 })}
+                      />
+                    </div>
+
                     <div className="mb-2 flex justify-end">
                       <button
                         type="button"
@@ -566,7 +647,7 @@ export default function LabelPage() {
                         }
                         className="accent-emerald-500"
                       />
-                      Use one font size for both texts
+                      Use one font size for all texts
                     </div>
 
                     <div className="mt-2">
@@ -711,7 +792,7 @@ export default function LabelPage() {
           </section>
         </div>
 
-        <footer className="mt-10 text-center text-xs text-zinc-600">
+        <footer className="mt-10 text-center text-xs text-zinc-400">
           Runs entirely in your browser — uploaded fonts never leave your device.
         </footer>
       </div>

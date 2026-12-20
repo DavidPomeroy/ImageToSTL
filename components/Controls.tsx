@@ -8,103 +8,13 @@ import {
   type ShapeCategory,
   type ShapeType,
 } from "@/lib/shapes";
-import { formatSliderValue, resolveSliderCommit } from "@/lib/slider";
-import { useRef, useState } from "react";
+import Slider from "@/components/Slider";
+import { useState } from "react";
 
 const ALWAYS_SHAPES: [ShapeType, string][] = [
   ["rectangle", "Full"],
   ["custom", "Custom"],
 ];
-
-interface SliderProps {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  unit: string;
-  onChange: (v: number) => void;
-}
-
-function Slider({ label, value, min, max, step, unit, onChange }: SliderProps) {
-  // The readout doubles as a text field. While typing, a local draft keeps
-  // partial input ("0." or a lone "-") alive; blur / Enter commits it — the
-  // entry is clamped to the range and snapped to the slider's step — while Esc
-  // (or an entry with no number in it) reverts to the current value.
-  const [draft, setDraft] = useState<string | null>(null);
-  // First click into the field selects the whole value so typing replaces it;
-  // a later click places the caret for fine editing.
-  const freshClick = useRef(true);
-  const cancelled = useRef(false);
-  const text = draft ?? formatSliderValue(value, step);
-
-  const commit = (raw: string) => {
-    const wasCancelled = cancelled.current;
-    cancelled.current = false;
-    setDraft(null);
-    const next = resolveSliderCommit(raw, value, min, max, step, wasCancelled);
-    if (next !== null) onChange(next);
-  };
-
-  return (
-    <label className="block">
-      <div className="mb-1 flex items-baseline justify-between gap-2">
-        <span className="text-sm text-zinc-300">{label}</span>
-        <span className="flex items-baseline">
-          <input
-            type="text"
-            inputMode="decimal"
-            autoComplete="off"
-            spellCheck={false}
-            aria-label={`${label} value`}
-            title="Type a value, or drag the slider"
-            value={text}
-            onChange={(e) => setDraft(e.target.value)}
-            onFocus={(e) => e.currentTarget.select()}
-            onMouseUp={(e) => {
-              if (freshClick.current) {
-                e.currentTarget.select();
-                freshClick.current = false;
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.currentTarget.blur(); // blur commits
-              } else if (e.key === "Escape") {
-                cancelled.current = true;
-                setDraft(null);
-                e.currentTarget.blur();
-              }
-            }}
-            onBlur={(e) => {
-              freshClick.current = true;
-              commit(e.currentTarget.value);
-            }}
-            className="w-16 rounded border border-transparent bg-transparent px-1 py-0.5 text-right text-sm tabular-nums text-zinc-400 transition-colors hover:border-zinc-700 focus:border-emerald-500/50 focus:bg-zinc-950 focus:text-zinc-200 focus:outline-none"
-          />
-          {unit !== "" && (
-            <span className="whitespace-pre text-sm tabular-nums text-zinc-400">
-              {unit}
-            </span>
-          )}
-        </span>
-      </div>
-      <input
-        type="range"
-        aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => {
-          setDraft(null);
-          onChange(Number(e.target.value));
-        }}
-        className="w-full accent-emerald-500"
-      />
-    </label>
-  );
-}
 
 const MODES = [
   ["mosaic", "Mosaic", "flat multi-material"],
@@ -139,6 +49,7 @@ function ShapePicker(props: {
       key={t}
       type="button"
       onClick={() => props.onShapeType(t)}
+      aria-pressed={props.shapeType === t}
       className={`rounded-md border px-1 py-2 text-center text-xs font-medium transition-colors ${
         props.shapeType === t
           ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
@@ -234,6 +145,7 @@ export default function Controls(props: {
               key={m}
               type="button"
               onClick={() => props.onMode(m)}
+              aria-pressed={props.mode === m}
               className={`rounded-md border px-2 py-2 text-center transition-colors ${
                 props.mode === m
                   ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
@@ -264,6 +176,7 @@ export default function Controls(props: {
                 key={label}
                 type="button"
                 onClick={() => props.onSmooth(v)}
+                aria-pressed={props.smooth === v}
                 className={`rounded-md border px-2 py-2 text-center transition-colors ${
                   props.smooth === v
                     ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
@@ -458,6 +371,7 @@ export default function Controls(props: {
                   />
                   <input
                     type="color"
+                    aria-label="Base color"
                     value={rgbToHex(props.mosaicBaseColor)}
                     onChange={(e) => props.onMosaicBaseColor(hexToRgb(e.target.value))}
                     className="absolute inset-0 h-full w-full cursor-pointer opacity-0"

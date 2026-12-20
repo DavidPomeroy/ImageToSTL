@@ -1,5 +1,7 @@
 // Label geometry: a flat rectangular (or square) plate with raised or engraved
-// text on top. Text is rasterized from a font onto the rectangular plate mask.
+// text on top. Text is rasterized from a font onto the rectangular plate mask
+// as two rows: a top row anchored to the top edge and a bottom row anchored to
+// the bottom edge, both inset from the left / right edges.
 
 import {
   buildHeightfieldGeometry,
@@ -7,16 +9,22 @@ import {
   type TriangleSoup,
 } from "./mesh";
 import { modelBounds } from "./bounds";
-import { erodeMask } from "./masks";
 import type { RGB } from "./quantize";
 
 /** Text-size multiplier bounds (1× = the largest size that fits the text region). */
 export const MIN_TEXT_SCALE = 0.3;
 export const MAX_TEXT_SCALE = 5;
 
+/** Horizontal alignment of the top / bottom text inside their side margins. */
+export type LabelAlign = "left" | "center" | "right";
+
 export interface LabelInput {
-  textLeft: string;
-  textRight: string;
+  textTop: string;
+  textBottom: string;
+  /** Second text set: drawn in the same top / bottom rows as the first so the
+   *  two sets can be aligned independently (e.g. one left, one right). */
+  textTop2: string;
+  textBottom2: string;
   fontFamily: string;
   bold: boolean;
   italic: boolean;
@@ -27,7 +35,14 @@ export interface LabelInput {
   textStyle: "raised" | "engraved";
   textScale: number;
   singleFontSize: boolean;
-  marginMm: number;
+  /** Inset from the top and bottom edges for the text rows (mm). */
+  marginYMm: number;
+  /** Inset from the left and right edges for the text rows (mm). */
+  marginXMm: number;
+  /** Horizontal alignment of the first text set. */
+  align: LabelAlign;
+  /** Horizontal alignment of the second text set. */
+  align2: LabelAlign;
   pixelMm: number;
 }
 
@@ -55,74 +70,74 @@ export interface LabelResult {
   warnings: string[];
 }
 
-function rasterizeTextBlock(
-  text: string,
-  gw: number,
-  gh: number,
-  clipMask: Uint8Array,
-  input: LabelInput,
-  regL: number,
-  regR: number,
-  align: "left" | "right",
-  fontPxOverride?: number
-): Uint8Array {
-  const mask = new Uint8Array(gw * gh);
-  const lines = text
+const LINE_HEIGHT = 1.18;
+
+/** Pixel box a single text row is fitted into (x1 / y1 exclusive). */
+interface TextBand {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+function textLines(text: string): string[] {
+  return text
     .replace(/\r/g, "")
     .split("\n")
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
-  if (lines.length === 0) return mask;
+}
 
-  const canvas = document.createElement("canvas");
-  canvas.width = gw;
-  canvas.height = gh;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+function fontSpec(input: LabelInput, px: number): string {
   const weight = input.bold ? "700 " : "";
   const style = input.italic ? "italic " : "";
-  const marginPx = Math.max(1, input.marginMm / input.pixelMm);
-  const boxLeft = regL + marginPx;
-  const boxRight = regR - marginPx;
-  const availW = Math.max(4, boxRight - boxLeft);
-  const availH = Math.max(4, gh - 2 * marginPx);
-  const lineH = 1.18;
+  return `${style}${weight}${px}px ${input.fontFamily}`;
+}
 
-  const setFont = (px: number) => {
-    ctx.font = `${style}${weight}${px}px ${input.fontFamily}`;
+/** Ink width of one line — the advance width misses italic overhang / swashes. */
+function lineInkWidth(ctx: CanvasRenderingContext2D, line: string): number {
+  const m = ctx.measureText(line);
+  const l = m.actualBoundingBoxLeft;
+  const r = m.actualBoundingBoxRight;
+  if (typeof l === "number" && typeof r === "number" && l + r > 0) return l + r;
+  return m.width;
+}
+
+/** Ink ascent / descent of one line (measured; falls back to em fractions). */
+function lineInk(ctx: CanvasRenderingContext2D, line: string, px: number) {
+  const m = ctx.measureText(line);
+  return {
+    ascent: m.actualBoundingBoxAscent ?? px * 0.8,
+    descent: m.actualBoundingBoxDescent ?? px * 0.2,
   };
-  let fontPx = 0;
-  if (fontPxOverride && fontPxOverride > 0) {
-    fontPx = fontPxOverride;
-    setFont(fontPx);
-  } else {
-    fontPx = availH / lines.length / lineH;
-    for (let iter = 0; iter < 24 && fontPx > 4; iter++) {
-      setFont(fontPx);
-      let maxW = 0;
-      for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
-      if (maxW <= availW) break;
-      fontPx *= Math.min(0.98, availW / Math.max(1, maxW));
-    }
-    fontPx *= Math.max(MIN_TEXT_SCALE, Math.min(MAX_TEXT_SCALE, input.textScale));
-    setFont(fontPx);
-  }
+}
 
-  ctx.textAlign = align;
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "#fff";
-  const totalH = lines.length * fontPx * lineH;
-  let y = gh / 2 - totalH / 2 + (fontPx * lineH) / 2;
-  const textX = align === "left" ? boxLeft : boxRight;
-  for (const l of lines) {
-    ctx.fillText(l, textX, y);
-    y += fontPx * lineH;
+/** Largest font size (px, before the textScale multiplier) whose ink fits the band. */
+function fitFontSize(lines: string[], input: LabelInput, band: TextBand): number {
+  if (lines.length === 0) return 0;
+  const availW = Math.max(4, band.x1 - band.x0);
+  const availH = Math.max(4, band.y1 - band.y0);
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const ctx = canvas.getContext("2d")!;
+  let fontPx = availH / lines.length / LINE_HEIGHT;
+  for (let iter = 0; iter < 24 && fontPx > 4; iter++) {
+    ctx.font = fontSpec(input, fontPx);
+    let maxW = 0;
+    for (const l of lines) maxW = Math.max(maxW, lineInkWidth(ctx, l));
+    const first = lineInk(ctx, lines[0], fontPx);
+    const last = lineInk(ctx, lines[lines.length - 1], fontPx);
+    const inkH =
+      first.ascent + (lines.length - 1) * fontPx * LINE_HEIGHT + last.descent;
+    const ratio = Math.min(
+      maxW > availW ? availW / Math.max(1, maxW) : 1,
+      inkH > availH ? availH / Math.max(1, inkH) : 1
+    );
+    if (ratio >= 1) break;
+    fontPx *= Math.min(0.98, ratio);
   }
-
-  const data = ctx.getImageData(0, 0, gw, gh).data;
-  for (let i = 0; i < mask.length; i++) {
-    mask[i] = data[i * 4 + 3] >= 128 && clipMask[i] ? 1 : 0;
-  }
-  return mask;
+  return fontPx;
 }
 
 function orMask(a: Uint8Array, b: Uint8Array): Uint8Array {
@@ -132,45 +147,112 @@ function orMask(a: Uint8Array, b: Uint8Array): Uint8Array {
 }
 
 
-function fitFontSize(
+function rasterizeTextBlock(
   text: string,
   gw: number,
   gh: number,
+  clipMask: Uint8Array,
   input: LabelInput,
-  regL: number,
-  regR: number
-): number {
-  const lines = text
-    .replace(/\r/g, "")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-  if (lines.length === 0) return 0;
-  const marginPx = Math.max(1, input.marginMm / input.pixelMm);
-  const boxLeft = regL + marginPx;
-  const boxRight = regR - marginPx;
-  const availW = Math.max(4, boxRight - boxLeft);
-  const availH = Math.max(4, gh - 2 * marginPx);
-  const lineH = 1.18;
-  // Use a temporary canvas for measurement.
+  band: TextBand,
+  anchor: "top" | "bottom",
+  align: LabelAlign,
+  fontPxOverride?: number
+): Uint8Array {
+  const mask = new Uint8Array(gw * gh);
+  const lines = textLines(text);
+  if (lines.length === 0) return mask;
+
   const canvas = document.createElement("canvas");
   canvas.width = gw;
   canvas.height = gh;
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-  const weight = input.bold ? "700 " : "";
-  const style = input.italic ? "italic " : "";
-  const setFont = (px: number) => {
-    ctx.font = `${style}${weight}${px}px ${input.fontFamily}`;
-  };
-  let fontPx = availH / lines.length / lineH;
-  for (let iter = 0; iter < 24 && fontPx > 4; iter++) {
-    setFont(fontPx);
-    let maxW = 0;
-    for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
-    if (maxW <= availW) break;
-    fontPx *= Math.min(0.98, availW / Math.max(1, maxW));
+  let fontPx: number;
+  if (fontPxOverride && fontPxOverride > 0) {
+    fontPx = fontPxOverride;
+  } else {
+    fontPx = fitFontSize(lines, input, band);
+    fontPx *= Math.max(MIN_TEXT_SCALE, Math.min(MAX_TEXT_SCALE, input.textScale));
   }
-  return fontPx;
+  ctx.font = fontSpec(input, fontPx);
+  ctx.fillStyle = "#fff";
+  ctx.textBaseline = "alphabetic";
+
+  // Draw the block roughly where it will end up: horizontally at the
+  // alignment edge, vertically with the ink anchored to the band edge. The
+  // pixel-exact pass below then shifts it by the residual (side bearings,
+  // italic overhang, hinting) so the ink really sits on the requested offset.
+  ctx.textAlign =
+    align === "left" ? "left" : align === "right" ? "right" : "center";
+  const textX =
+    align === "left"
+      ? band.x0
+      : align === "right"
+        ? band.x1
+        : (band.x0 + band.x1) / 2;
+  const first = lineInk(ctx, lines[0], fontPx);
+  const last = lineInk(ctx, lines[lines.length - 1], fontPx);
+  const lead = (lines.length - 1) * fontPx * LINE_HEIGHT;
+  let y = anchor === "top" ? band.y0 + first.ascent : band.y1 - last.descent - lead;
+  for (const l of lines) {
+    ctx.fillText(l, textX, y);
+    y += fontPx * LINE_HEIGHT;
+  }
+
+  const data = ctx.getImageData(0, 0, gw, gh).data;
+  let minX = gw;
+  let maxX = -1;
+  let minY = gh;
+  let maxY = -1;
+  for (let py = 0; py < gh; py++) {
+    for (let px = 0; px < gw; px++) {
+      if (data[(py * gw + px) * 4 + 3] < 128) continue;
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+    }
+  }
+  if (maxX < 0) return mask;
+
+  const dx =
+    align === "left"
+      ? band.x0 - minX
+      : align === "right"
+        ? band.x1 - 1 - maxX
+        : Math.round((band.x0 + band.x1) / 2 - (minX + maxX + 1) / 2);
+  const dy = anchor === "top" ? band.y0 - minY : band.y1 - 1 - maxY;
+
+  for (let py = 0; py < gh; py++) {
+    const ty = py + dy;
+    if (ty < 0 || ty >= gh) continue;
+    for (let px = 0; px < gw; px++) {
+      if (data[(py * gw + px) * 4 + 3] < 128) continue;
+      const tx = px + dx;
+      if (tx < 0 || tx >= gw) continue;
+      const ti = ty * gw + tx;
+      if (clipMask[ti]) mask[ti] = 1;
+    }
+  }
+  return mask;
+}
+
+/** Mask with ones inside [x0, x1) × [y0, y1). */
+function rectMask(
+  gw: number,
+  gh: number,
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number
+): Uint8Array {
+  const mask = new Uint8Array(gw * gh);
+  const xa = Math.max(0, Math.min(gw, Math.round(x0)));
+  const xb = Math.max(0, Math.min(gw, Math.round(x1)));
+  const ya = Math.max(0, Math.min(gh, Math.round(y0)));
+  const yb = Math.max(0, Math.min(gh, Math.round(y1)));
+  for (let y = ya; y < yb; y++)
+    for (let x = xa; x < xb; x++) mask[y * gw + x] = 1;
+  return mask;
 }
 
 export function rasterizeLabel(input: LabelInput): {
@@ -179,77 +261,84 @@ export function rasterizeLabel(input: LabelInput): {
   gw: number;
   gh: number;
   pixelMm: number;
+  /** Pixels where both text sets have ink (0 when they don't collide). */
+  overlapPx: number;
 } {
   const pixelMm = input.pixelMm;
   const gw = Math.max(16, Math.round(input.widthMm / pixelMm));
   const gh = Math.max(16, Math.round(input.heightMm / pixelMm));
   const plateMask = new Uint8Array(gw * gh);
   plateMask.fill(1);
-  const marginPx = Math.max(1, input.marginMm / pixelMm);
-  const innerMask = erodeMask(plateMask, gw, gh, marginPx);
 
-  const regionLeftEnd = Math.floor(gw / 2);
-  const regionRightStart = Math.ceil(gw / 2);
+  // The offsets are snapped to the raster grid (within half a pixel) — 1 mm
+  // and 1.5 mm are not whole multiples of the 0.12 mm pixel.
+  const mx = Math.max(
+    1,
+    Math.min(Math.round(input.marginXMm / pixelMm), Math.floor((gw - 8) / 2))
+  );
+  const my = Math.max(
+    1,
+    Math.min(Math.round(input.marginYMm / pixelMm), Math.floor((gh - 8) / 2))
+  );
+  const mid = Math.floor(gh / 2);
+  const topBand: TextBand = { x0: mx, x1: gw - mx, y0: my, y1: mid };
+  const bottomBand: TextBand = { x0: mx, x1: gw - mx, y0: mid, y1: gh - my };
+  const clipMask = rectMask(gw, gh, mx, gw - mx, my, gh - my);
 
-  let leftMask: Uint8Array;
-  let rightMask: Uint8Array;
+  // Both text sets share the top / bottom rows; each set has its own alignment
+  // so one can hug the left edge and the other the right.
+  const rows: {
+    texts: [string, string];
+    band: TextBand;
+    anchor: "top" | "bottom";
+  }[] = [
+    { texts: [input.textTop, input.textTop2], band: topBand, anchor: "top" },
+    { texts: [input.textBottom, input.textBottom2], band: bottomBand, anchor: "bottom" },
+  ];
+  const aligns: [LabelAlign, LabelAlign] = [input.align, input.align2];
 
+  let commonFontPx = 0;
   if (input.singleFontSize) {
-    const leftBase = fitFontSize(input.textLeft, gw, gh, input, 0, regionLeftEnd);
-    const rightBase = fitFontSize(input.textRight, gw, gh, input, regionRightStart, gw);
-    const bases = [leftBase, rightBase].filter((b) => b > 0);
+    const bases: number[] = [];
+    for (const row of rows)
+      for (const t of row.texts) {
+        const b = fitFontSize(textLines(t), input, row.band);
+        if (b > 0) bases.push(b);
+      }
     const commonBase = bases.length > 0 ? Math.min(...bases) : 0;
-    const commonFontPx =
+    commonFontPx =
       commonBase > 0
         ? commonBase * Math.max(MIN_TEXT_SCALE, Math.min(MAX_TEXT_SCALE, input.textScale))
         : 0;
-    leftMask = rasterizeTextBlock(
-      input.textLeft,
-      gw,
-      gh,
-      innerMask,
-      input,
-      0,
-      regionLeftEnd,
-      "left",
-      commonFontPx
-    );
-    rightMask = rasterizeTextBlock(
-      input.textRight,
-      gw,
-      gh,
-      innerMask,
-      input,
-      regionRightStart,
-      gw,
-      "right",
-      commonFontPx
-    );
-  } else {
-    leftMask = rasterizeTextBlock(
-      input.textLeft,
-      gw,
-      gh,
-      innerMask,
-      input,
-      0,
-      regionLeftEnd,
-      "left"
-    );
-    rightMask = rasterizeTextBlock(
-      input.textRight,
-      gw,
-      gh,
-      innerMask,
-      input,
-      regionRightStart,
-      gw,
-      "right"
-    );
   }
 
-  const textMask = orMask(leftMask, rightMask);
-  return { plateMask, textMask, gw, gh, pixelMm };
+  const setMasks: [Uint8Array, Uint8Array] = [
+    new Uint8Array(gw * gh),
+    new Uint8Array(gw * gh),
+  ];
+  for (const row of rows) {
+    for (let s = 0; s < 2; s++) {
+      const m = rasterizeTextBlock(
+        row.texts[s],
+        gw,
+        gh,
+        clipMask,
+        input,
+        row.band,
+        row.anchor,
+        aligns[s],
+        input.singleFontSize ? commonFontPx : undefined
+      );
+      const dst = setMasks[s];
+      for (let i = 0; i < m.length; i++) if (m[i]) dst[i] = 1;
+    }
+  }
+
+  const textMask = orMask(setMasks[0], setMasks[1]);
+  let overlapPx = 0;
+  for (let i = 0; i < textMask.length; i++)
+    if (setMasks[0][i] && setMasks[1][i]) overlapPx++;
+  return { plateMask, textMask, gw, gh, pixelMm, overlapPx };
 }
 export function buildLabelFromMasks(
   plateMask: Uint8Array,
@@ -348,13 +437,18 @@ export function buildLabel(
   plateColor: RGB,
   textColor: RGB
 ): LabelResult {
-  const { plateMask, textMask, gw, gh, pixelMm } = rasterizeLabel(input);
-  return buildLabelFromMasks(plateMask, textMask, gw, gh, pixelMm, {
+  const { plateMask, textMask, gw, gh, pixelMm, overlapPx } = rasterizeLabel(input);
+  const res = buildLabelFromMasks(plateMask, textMask, gw, gh, pixelMm, {
     plateMm: input.plateMm,
     textMm: input.textMm,
     textStyle: input.textStyle,
     plateColor,
     textColor,
   });
+  if (overlapPx > 0)
+    res.warnings.push(
+      "The two text sets overlap — shorten the text, lower the text size, or align them to opposite sides."
+    );
+  return res;
 }
 

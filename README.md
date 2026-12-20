@@ -13,7 +13,7 @@ A small Next.js web app with nine tools that all export slicer-ready, multi-part
   foreground-colour inner section.
 - **Badge → 3D** (`/badge`) — a shaped **name badge / keychain**: raised or
   engraved text on a plate with an optional keyring hole.
-- **Label → 3D** (`/label`) — a flat **rectangle / square label** with configurable width and height: raised or engraved text on top, with an editable list so several labels print at once.
+- **Label → 3D** (`/label`) — a flat **rectangle / square label** with configurable width and height: two overlapping top / bottom sets of raised or engraved text (by default 1 mm from the top / bottom edge and 1.5 mm from the left / right edges, each set with its own left / centre / right alignment), with an editable list so several labels print at once.
 - **Coaster → 3D** (`/coaster`) — an image on a round / hex / octagon / square
   **coaster** with a raised rim (flat multi-colour mosaic or a single-filament
   relief).

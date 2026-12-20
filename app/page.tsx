@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import Dropzone from "@/components/Dropzone";
 import Controls from "@/components/Controls";
 import ToolNav from "@/components/ToolNav";
+import SettingsSidebar from "@/components/SettingsSidebar";
 import {
   Card,
   SectionHeading,
@@ -503,7 +504,7 @@ export default function Home() {
         </header>
 
         <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <aside className="space-y-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
+          <SettingsSidebar>
             <Card>
               <SectionHeading className="mb-3">
                 1 · Upload image
@@ -633,7 +634,7 @@ export default function Home() {
                 </p>
               </Card>
             )}
-          </aside>
+          </SettingsSidebar>
 
           <section className="min-w-0 space-y-6">
             {!processed || !hasGeometry ? (

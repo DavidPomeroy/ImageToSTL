@@ -262,6 +262,14 @@ export function buildPrintCard(input: PrintCardInput): string {
     `Material:      ${formatGrams(grams)} (${formatMetres(metres)} of 1.75 mm filament)`
   );
   lines.push(`Parts:         ${check.parts.length}`);
+  lines.push(
+    `Est. time:     ${formatDuration(
+      estimatePrintMinutes(
+        check.total.volumeMm3,
+        processed?.layerHeight ?? profile.layerHeightMm
+      )
+    )} (rough — excludes purge/travel)`
+  );
   for (const p of check.parts) {
     const pg = gramsForVolume(p.volumeMm3, material);
     lines.push(`  · ${p.name}: ${formatGrams(pg)}`);

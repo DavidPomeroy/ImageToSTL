@@ -1,6 +1,7 @@
 "use client";
 
 import { Slider, Swatch } from "@/components/TextControls";
+import { Collapsible } from "@/components/Inputs";
 import { BOX_SHAPES, type BoxLid } from "@/lib/box";
 import type { RGB } from "@/lib/quantize";
 import type { ShapeType } from "@/lib/shapes";
@@ -37,6 +38,11 @@ export default function BoxControls({
   const patch = (p: Partial<BoxControlValues>) => onChange(p);
   return (
     <div className="space-y-4">
+      <Collapsible
+        title="Plate (lid insert)"
+        defaultOpen
+        hint={`${v.plateWidthMm} × ${v.plateHeightMm} × ${v.plateThicknessMm} mm`}
+      >
       <label className="block">
         <span className="mb-1 block text-sm text-zinc-300">Lid shape</span>
         <select
@@ -95,7 +101,13 @@ export default function BoxControls({
           onChange={(shapeSize) => patch({ shapeSize })}
         />
       )}
+      </Collapsible>
 
+      <Collapsible
+        title="Box & lid"
+        defaultOpen
+        hint={`wall ${v.wallMm} mm · depth ${v.depthMm} mm`}
+      >
       <Slider
         label="Box depth"
         value={v.depthMm}
@@ -213,6 +225,9 @@ export default function BoxControls({
         </p>
       )}
 
+      </Collapsible>
+
+      <Collapsible title="Output" hint={`${v.resolution} px`}>
       <Slider
         label="Resolution"
         value={v.resolution}
@@ -227,6 +242,7 @@ export default function BoxControls({
         color={v.color}
         onChange={(color) => patch({ color })}
       />
+      </Collapsible>
     </div>
   );
 }

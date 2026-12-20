@@ -1,6 +1,7 @@
 "use client";
 
 import { Slider, Swatch } from "@/components/TextControls";
+import { Collapsible } from "@/components/Inputs";
 import Dropzone from "@/components/Dropzone";
 import { DECOR_FACES, DECOR_FACE_LABELS, type DecorFace } from "@/lib/decor";
 import { hexToRgb, rgbToHex, type RGB } from "@/lib/quantize";
@@ -52,6 +53,8 @@ export interface DrawersControlValues {
 export interface DrawersDecorUi {
   fileName: string | null;
   onFile: (file: File) => void;
+  /** Optional: load a generated sample image as the decoration. */
+  onSample?: () => void;
   onRemove: () => void;
   /** Detected colours, with the pixel count each covers. */
   palette: RGB[];
@@ -98,6 +101,11 @@ export default function DrawersControls({
         }));
   return (
     <div className="space-y-4">
+      <Collapsible
+        title="Cabinet"
+        defaultOpen
+        hint={`${v.cabinetWidthMm} × ${v.cabinetDepthMm} × ${v.cabinetHeightMm} mm`}
+      >
       {/* Cube size: three compact sliders share one row (the panel is only
           340px wide, so a normal label + value row would collide here) */}
       <div className="grid grid-cols-3 gap-3">
@@ -196,6 +204,13 @@ export default function DrawersControls({
         {v.drawerCount > 1 ? "s" : ""}.
       </p>
 
+      </Collapsible>
+
+      <Collapsible
+        title="Drawer trays & fronts"
+        defaultOpen
+        hint={`${v.drawerCount} drawer${v.drawerCount === 1 ? "" : "s"} · front ${v.frontMm} mm`}
+      >
       <Slider
         label="Drawer tray wall"
         value={v.trayWallMm}
@@ -291,6 +306,9 @@ export default function DrawersControls({
         onChange={(gapMm) => patch({ gapMm })}
       />
 
+      </Collapsible>
+
+      <Collapsible title="Colours & output" hint={`${v.resolution} px`}>
       <Slider
         label="Resolution"
         value={v.resolution}
@@ -315,13 +333,18 @@ export default function DrawersControls({
         color={v.frontColor}
         onChange={(frontColor) => patch({ frontColor })}
       />
+      </Collapsible>
+
       {/* ---- decoration: an uploaded image, inlaid into the chosen faces ---- */}
-      <div className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-sm font-medium text-zinc-300">
-            Decoration (image inlay / applique)
-          </span>
-          {decor.fileName && (
+      <Collapsible
+        title="Decoration"
+        hint={decor.fileName ?? "inlay / applique"}
+      >
+        {decor.fileName && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-sm text-zinc-300">
+              {decor.fileName}
+            </span>
             <button
               type="button"
               onClick={decor.onRemove}
@@ -329,13 +352,22 @@ export default function DrawersControls({
             >
               Remove
             </button>
-          )}
-        </div>
+          </div>
+        )}
         <Dropzone
           onFile={decor.onFile}
           fileName={decor.fileName}
           note="PNG · JPG · WebP — line art can be filled; other transparent areas stay empty"
         />
+        {decor.onSample && !decor.fileName && (
+          <button
+            type="button"
+            onClick={decor.onSample}
+            className="mt-2 w-full rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+          >
+            Try a sample image
+          </button>
+        )}
         {decor.palette.length > 0 && (
           <>
             <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-2">
@@ -482,6 +514,7 @@ export default function DrawersControls({
                       />
                       <input
                         type="color"
+                        aria-label={`Inlay colour ${i + 1}`}
                         value={rgbToHex(c)}
                         onChange={(e) =>
                           decor.onPalette(i, hexToRgb(e.target.value))
@@ -518,6 +551,7 @@ export default function DrawersControls({
                   />
                   <input
                     type="color"
+                    aria-label="Recess base colour"
                     value={rgbToHex(bgColor)}
                     disabled={v.decorBackground === "face"}
                     onChange={(e) =>
@@ -569,7 +603,7 @@ export default function DrawersControls({
             )}
           </>
         )}
-      </div>
+      </Collapsible>
 
     </div>
   );

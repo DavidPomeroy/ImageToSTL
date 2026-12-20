@@ -1,6 +1,7 @@
 "use client";
 
 import { Slider, Swatch } from "@/components/TextControls";
+import { Collapsible } from "@/components/Inputs";
 import { FRAME_SHAPES, type FrameBack, type FrameRetain } from "@/lib/frame";
 import type { RGB } from "@/lib/quantize";
 import type { ShapeType } from "@/lib/shapes";
@@ -46,6 +47,11 @@ export default function FrameControls({
   const panel = v.back === "panel" || v.back === "channel";
   return (
     <div className="space-y-4">
+      <Collapsible
+        title="Plate"
+        defaultOpen
+        hint={`${v.plateWidthMm} × ${v.plateHeightMm} × ${v.plateThicknessMm} mm`}
+      >
       <label className="block">
         <span className="mb-1 block text-sm text-zinc-300">Plate shape</span>
         <select
@@ -104,7 +110,13 @@ export default function FrameControls({
           onChange={(shapeSize) => patch({ shapeSize })}
         />
       )}
+      </Collapsible>
 
+      <Collapsible
+        title="Frame"
+        defaultOpen
+        hint={`border ${v.borderMm} mm · gap ${v.gapMm} mm`}
+      >
       <Slider
         label="Border width"
         value={v.borderMm}
@@ -171,6 +183,9 @@ export default function FrameControls({
         </p>
       )}
 
+      </Collapsible>
+
+      <Collapsible title="Retention & back" defaultOpen>
       <label className="block">
         <span className="mb-1 block text-sm text-zinc-300">Retention</span>
         <select
@@ -276,6 +291,9 @@ export default function FrameControls({
         </>
       )}
 
+      </Collapsible>
+
+      <Collapsible title="Output" hint={`${v.resolution} px`}>
       <Slider
         label="Resolution"
         value={v.resolution}
@@ -290,6 +308,7 @@ export default function FrameControls({
         color={v.color}
         onChange={(color) => patch({ color })}
       />
+      </Collapsible>
     </div>
   );
 }

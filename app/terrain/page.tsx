@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolNav from "@/components/ToolNav";
+import SettingsSidebar from "@/components/SettingsSidebar";
 import {
   Card,
   SectionHeading,
@@ -535,7 +536,7 @@ export default function TerrainPage() {
         </header>
 
         <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
-          <aside className="space-y-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
+          <SettingsSidebar>
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
                 <SectionHeading>
@@ -627,7 +628,7 @@ export default function TerrainPage() {
               contributors. Elevation from Mapzen / AWS Terrain Tiles (SRTM, 3DEP
               &amp; others). Attribution is required.
             </p>
-          </aside>
+          </SettingsSidebar>
 
           <section>
 

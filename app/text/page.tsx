@@ -9,6 +9,7 @@ import TextControls, {
   type TextControlValues,
 } from "@/components/TextControls";
 import ToolNav from "@/components/ToolNav";
+import SettingsSidebar from "@/components/SettingsSidebar";
 import { Card, SectionHeading } from "@/components/Inputs";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import { CopyLinkButton, ResetButton } from "@/components/Inputs";
@@ -247,7 +248,7 @@ export default function TextPage() {
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-zinc-400">Freestanding outlined text: a background-colour rim with a raised foreground-colour inner section. Upload a script font for a decorative look.</p>
         </header>
         <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <aside className="space-y-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
+          <SettingsSidebar>
             <Card>
               <SectionHeading className="mb-3">1 · Your text</SectionHeading>
               <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Hello" style={{ fontFamily: effFamily }} className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-2xl text-zinc-100 focus:border-emerald-500/60 focus:outline-none" />
@@ -268,7 +269,7 @@ export default function TextPage() {
               </div>
               <TextControls v={cfg} onChange={patch} onUploadFont={onUploadFont} fontLoading={fontLoading} />
             </Card>
-          </aside>
+          </SettingsSidebar>
           <section className="min-w-0">
             {buildError && (
               <p

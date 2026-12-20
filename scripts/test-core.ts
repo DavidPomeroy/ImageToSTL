@@ -90,6 +90,7 @@ import {
   signedVolume,
 } from "../lib/meshCheck";
 import {
+  buildPrintCard,
   buildSwapPlan,
   estimatePrintMinutes,
   estimatePurge,
@@ -4154,6 +4155,19 @@ console.log("print checks / metrics / profile:");
     );
     check(formatDuration(120) === "~2 h", "formatDuration shows whole hours");
     check(formatDuration(0) === "–", "formatDuration handles zero");
+  }
+  {
+    const card = buildPrintCard({
+      title: "Test",
+      profile: DEFAULT_PROFILE,
+      check: checkParts([]),
+      swapPlan: [],
+      purge: null,
+    });
+    check(
+      card.includes("Est. time:") && card.includes("(rough"),
+      "print card includes the rough print-time estimate"
+    );
   }
 
   // ---- Shareable URL settings (lib/urlState.ts) ----

@@ -6,8 +6,10 @@ import { checkParts } from "@/lib/meshCheck";
 import {
   buildPrintCard,
   buildSwapPlan,
+  estimatePrintMinutes,
   estimatePurge,
   filamentMetres,
+  formatDuration,
   formatGrams,
   formatMetres,
   formatSwapPlan,
@@ -77,6 +79,10 @@ export default function PrintSummary({
   const material = materialById(profile.material);
   const grams = gramsForVolume(check.total.volumeMm3, material);
   const metres = filamentMetres(check.total.volumeMm3);
+  const printMinutes = estimatePrintMinutes(
+    check.total.volumeMm3,
+    processed?.layerHeight ?? profile.layerHeightMm
+  );
   const b = check.total.bbox;
   const w = b.maxX - b.minX;
   const d = b.maxY - b.minY;
@@ -281,7 +287,7 @@ export default function PrintSummary({
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs tabular-nums sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs tabular-nums sm:grid-cols-5">
         <div>
           <dt className="text-zinc-500">Material</dt>
           <dd className="text-zinc-200">
@@ -306,6 +312,15 @@ export default function PrintSummary({
         <div>
           <dt className="text-zinc-500">Parts</dt>
           <dd className="text-zinc-200">{check.parts.length}</dd>
+        </div>
+        <div>
+          <dt
+            className="text-zinc-500"
+            title="Rough estimate from volume and print layer height — ignores purge, travel and retractions."
+          >
+            Est. time
+          </dt>
+          <dd className="text-zinc-200">{formatDuration(printMinutes)}</dd>
         </div>
       </dl>
 

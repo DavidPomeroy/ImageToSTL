@@ -32,6 +32,7 @@ import { saveFramePrefill, FRAME_SHAPE_TYPES } from "@/lib/framePrefill";
 import { saveBoxPrefill, BOX_SHAPE_TYPES } from "@/lib/boxPrefill";
 import { saveBlob } from "@/lib/download";
 import { decodeState, shareUrl, syncUrlState } from "@/lib/urlState";
+import { SAMPLE_IMAGE_NAME, sampleImageDataUrl } from "@/lib/sampleImage";
 
 const Preview3D = dynamic(() => import("@/components/Preview3D"), {
   ssr: false,
@@ -246,51 +247,15 @@ export default function Home() {
     img.src = url;
   }, []);
 
-  // Generate a small flat-colour test picture so the pipeline can be tried
-  // without hunting for a file.
+  // Load the generated sample picture so the pipeline can be tried without
+  // hunting for a file (shared generator in lib/sampleImage.ts).
   const loadSample = useCallback(() => {
-    const c = document.createElement("canvas");
-    c.width = 480;
-    c.height = 320;
-    const ctx = c.getContext("2d");
-    if (!ctx) return;
-    const sky = ctx.createLinearGradient(0, 0, 0, 320);
-    sky.addColorStop(0, "#f97316");
-    sky.addColorStop(0.55, "#fbbf24");
-    sky.addColorStop(0.56, "#0ea5e9");
-    sky.addColorStop(1, "#1e3a8a");
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, 480, 320);
-    ctx.fillStyle = "#fde68a";
-    ctx.beginPath();
-    ctx.arc(340, 120, 52, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#312e81";
-    ctx.beginPath();
-    ctx.moveTo(0, 250);
-    ctx.lineTo(120, 170);
-    ctx.lineTo(210, 235);
-    ctx.lineTo(320, 140);
-    ctx.lineTo(480, 260);
-    ctx.lineTo(480, 320);
-    ctx.lineTo(0, 320);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#1e1b4b";
-    ctx.beginPath();
-    ctx.moveTo(0, 300);
-    ctx.lineTo(150, 240);
-    ctx.lineTo(300, 300);
-    ctx.lineTo(480, 250);
-    ctx.lineTo(480, 320);
-    ctx.lineTo(0, 320);
-    ctx.closePath();
-    ctx.fill();
-    const url = c.toDataURL("image/png");
+    const url = sampleImageDataUrl();
+    if (!url) return;
     const img = new Image();
     img.onload = () => {
       setImage(img);
-      setImageName("sample");
+      setImageName(SAMPLE_IMAGE_NAME);
       setUploadError(null);
       setImageUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);

@@ -44,6 +44,31 @@ export function formatMetres(m: number): string {
   return `${m.toFixed(2)} m`;
 }
 
+/**
+ * Rough FDM print-time estimate in minutes from solid volume and layer height.
+ * Assumes a 0.4 mm line width at ~100 mm/s, so volumetric flow scales with
+ * layer height (≈8 mm³/s at 0.2 mm layers). Ignores purge, travel and
+ * retractions — good for comparing settings, not a slicer substitute.
+ */
+export function estimatePrintMinutes(
+  volumeMm3: number,
+  layerHeightMm: number
+): number {
+  if (volumeMm3 <= 0) return 0;
+  const lh = layerHeightMm > 0 ? layerHeightMm : 0.2;
+  const flow = Math.max(1.5, 40 * lh);
+  return volumeMm3 / flow / 60;
+}
+
+/** Coarse duration text: "~42 min", "~2 h 5 min", "~2 h". */
+export function formatDuration(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes <= 0) return "–";
+  if (minutes < 60) return `~${Math.max(1, Math.round(minutes))} min`;
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  return m === 0 ? `~${h} h` : `~${h} h ${m} min`;
+}
+
 export interface SwapStep {
   /** Swap at this Z height (mm). */
   zMm: number;

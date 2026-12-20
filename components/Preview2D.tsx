@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { EMPTY, type RGB } from "@/lib/quantize";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { EMPTY, rgbToHex, type RGB } from "@/lib/quantize";
 import { shapeOutlinePoints, type ShapeType } from "@/lib/shapes";
+
+const ZOOM_LEVELS = [1, 1.5, 2, 3, 4, 6, 8] as const;
 
 export interface ShapeOverlay {
   type: ShapeType;
@@ -50,7 +52,50 @@ export default function Preview2D({
   onShapeMove?: (cx: number, cy: number) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
+  /** Zoom index into ZOOM_LEVELS (1× … 8×) and the hovered-pixel readout. */
+  const [zoomIdx, setZoomIdx] = useState(0);
+  const [hover, setHover] = useState<{ text: string } | null>(null);
+  const zoom = ZOOM_LEVELS[zoomIdx];
+  const prevZoom = useRef(zoom);
+
+  const stepZoom = useCallback((delta: number) => {
+    setZoomIdx((i) =>
+      Math.min(ZOOM_LEVELS.length - 1, Math.max(0, i + delta))
+    );
+  }, []);
+
+  // Ctrl/Cmd + wheel zooms (plain wheel keeps scrolling the page).
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      stepZoom(e.deltaY < 0 ? 1 : -1);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [stepZoom]);
+
+  // Keep the centre of the view steady when the zoom level changes.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && prevZoom.current !== zoom) {
+      const ratio = zoom / prevZoom.current;
+      el.scrollLeft =
+        (el.scrollLeft + el.clientWidth / 2) * ratio - el.clientWidth / 2;
+      el.scrollTop =
+        (el.scrollTop + el.clientHeight / 2) * ratio - el.clientHeight / 2;
+    }
+    prevZoom.current = zoom;
+  }, [zoom]);
+
+  // A new grid (resolution / image) starts fitted again.
+  useEffect(() => {
+    setZoomIdx(0);
+  }, [gw, gh]);
 
   useEffect(() => {
     const canvas = ref.current;
@@ -165,6 +210,35 @@ export default function Preview2D({
     borderColor,
   ]);
 
+  /** Describe the pixel under the pointer for the hover readout. */
+  const hoverAt = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const px = Math.min(
+      gw - 1,
+      Math.max(0, Math.floor(((e.clientX - rect.left) / rect.width) * gw))
+    );
+    const py = Math.min(
+      gh - 1,
+      Math.max(0, Math.floor(((e.clientY - rect.top) / rect.height) * gh))
+    );
+    const i = py * gw + px;
+    let value = "empty";
+    if (cmykPreview) {
+      const o = i * 4;
+      value = rgbToHex([cmykPreview[o], cmykPreview[o + 1], cmykPreview[o + 2]]);
+    } else if (heights) {
+      const h = heights[i];
+      value = h > 0 ? `${h.toFixed(2)} mm` : "empty";
+    } else {
+      const g = grid[i];
+      if (g !== EMPTY && palette[g]) value = rgbToHex(palette[g]);
+    }
+    setHover({ text: `x ${px} · y ${py} · ${value}` });
+  };
+
   const pick = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = ref.current;
     if (!canvas || !onShapeMove) return;
@@ -178,24 +252,73 @@ export default function Preview2D({
   };
 
   return (
-    <canvas
-      ref={ref}
-      onPointerDown={(e) => {
-        if (!onShapeMove) return;
-        dragging.current = true;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        pick(e);
-      }}
-      onPointerMove={(e) => {
-        if (!dragging.current) return;
-        pick(e);
-      }}
-      onPointerUp={() => {
-        dragging.current = false;
-      }}
-      className={`w-full rounded-lg border border-zinc-800 [background:repeating-conic-gradient(#27272a_0%_25%,#18181b_0%_50%)] [background-size:16px_16px] [image-rendering:pixelated] ${
-        onShapeMove ? "cursor-crosshair" : ""
-      }`}
-    />
+    <div className="relative">
+      <div
+        ref={scrollRef}
+        tabIndex={0}
+        aria-label="2D preview — zoom with Ctrl or Cmd + scroll, or the zoom buttons"
+        className="max-h-[520px] overflow-auto rounded-lg border border-zinc-800 [background:repeating-conic-gradient(#27272a_0%_25%,#18181b_0%_50%)] [background-size:16px_16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+      >
+        <canvas
+          ref={ref}
+          style={{ width: `${zoom * 100}%` }}
+          onPointerDown={(e) => {
+            hoverAt(e);
+            if (!onShapeMove) return;
+            dragging.current = true;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            pick(e);
+          }}
+          onPointerMove={(e) => {
+            hoverAt(e);
+            if (!dragging.current) return;
+            pick(e);
+          }}
+          onPointerUp={() => {
+            dragging.current = false;
+          }}
+          onPointerLeave={() => setHover(null)}
+          className={`block w-full [image-rendering:pixelated] ${
+            onShapeMove ? "cursor-crosshair" : ""
+          }`}
+        />
+      </div>
+      <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-0.5 rounded-lg border border-zinc-700/70 bg-zinc-900/90 p-0.5 text-xs text-zinc-300 shadow-lg backdrop-blur">
+        <button
+          type="button"
+          onClick={() => stepZoom(-1)}
+          disabled={zoomIdx === 0}
+          aria-label="Zoom out"
+          title="Zoom out"
+          className="pointer-events-auto rounded px-1.5 py-0.5 leading-none transition-colors hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 disabled:opacity-40"
+        >
+          −
+        </button>
+        <button
+          type="button"
+          onClick={() => setZoomIdx(0)}
+          aria-label="Reset zoom to 100%"
+          title="Reset zoom"
+          className="pointer-events-auto rounded px-1.5 py-0.5 tabular-nums leading-none transition-colors hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+        >
+          {zoom}×
+        </button>
+        <button
+          type="button"
+          onClick={() => stepZoom(1)}
+          disabled={zoomIdx === ZOOM_LEVELS.length - 1}
+          aria-label="Zoom in"
+          title="Zoom in"
+          className="pointer-events-auto rounded px-1.5 py-0.5 leading-none transition-colors hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 disabled:opacity-40"
+        >
+          +
+        </button>
+      </div>
+      {hover && (
+        <span className="pointer-events-none absolute bottom-2 left-2 rounded bg-zinc-900/90 px-2 py-0.5 text-[11px] tabular-nums text-zinc-200 shadow backdrop-blur">
+          {hover.text}
+        </span>
+      )}
+    </div>
   );
 }

@@ -91,8 +91,10 @@ import {
 } from "../lib/meshCheck";
 import {
   buildSwapPlan,
+  estimatePrintMinutes,
   estimatePurge,
   filamentMetres,
+  formatDuration,
   gramsForVolume,
 } from "../lib/printMetrics";
 import { DEFAULT_PROFILE, normalizeProfile } from "../lib/printProfile";
@@ -4135,6 +4137,24 @@ console.log("print checks / metrics / profile:");
     "3MF metadata carries layer height and printer"
   );
 }
+
+  // ---- Print time estimate (lib/printMetrics.ts) ----
+  {
+    const base = estimatePrintMinutes(1000, 0.2);
+    check(base > 1.5 && base < 3, "1000 mm³ at 0.2 mm estimates ≈2 min");
+    check(
+      estimatePrintMinutes(1000, 0.12) > base,
+      "thinner layers estimate slower"
+    );
+    check(estimatePrintMinutes(0, 0.2) === 0, "zero volume estimates 0 min");
+    check(formatDuration(42.4) === "~42 min", "formatDuration shows minutes");
+    check(
+      formatDuration(125) === "~2 h 5 min",
+      "formatDuration shows hours + minutes"
+    );
+    check(formatDuration(120) === "~2 h", "formatDuration shows whole hours");
+    check(formatDuration(0) === "–", "formatDuration handles zero");
+  }
 
   // ---- Shareable URL settings (lib/urlState.ts) ----
   {

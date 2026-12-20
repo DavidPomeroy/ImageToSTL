@@ -23,6 +23,7 @@ import { downscaleImageData } from "@/lib/pipeline";
 import { buildCoaster, type CoasterResult } from "@/lib/coaster";
 import { autoPalette, collectPixels, type RGB } from "@/lib/quantize";
 import { saveBlob } from "@/lib/download";
+import { SAMPLE_IMAGE_NAME, sampleImageDataUrl } from "@/lib/sampleImage";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
@@ -88,6 +89,19 @@ export default function CoasterPage() {
       setFitNonce((n) => n + 1);
     };
     img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  }, []);
+
+  // Load the generated sample picture so a coaster can be tried quickly.
+  const loadSample = useCallback(() => {
+    const url = sampleImageDataUrl();
+    if (!url) return;
+    const img = new Image();
+    img.onload = () => {
+      setImage(img);
+      setImageName(SAMPLE_IMAGE_NAME);
+      setFitNonce((n) => n + 1);
+    };
     img.src = url;
   }, []);
 
@@ -371,8 +385,19 @@ export default function CoasterPage() {
                 </div>
               </>
             ) : (
-              <div className="flex h-96 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 text-sm text-zinc-500">
-                {image ? "Building…" : "Upload an image to make a coaster."}
+              <div className="flex h-96 flex-col items-center justify-center gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/50 px-6 text-center text-sm text-zinc-500">
+                <span>
+                  {image ? "Building…" : "Upload an image to make a coaster."}
+                </span>
+                {!image && (
+                  <button
+                    type="button"
+                    onClick={loadSample}
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-sm font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+                  >
+                    Try a sample image
+                  </button>
+                )}
               </div>
             )}
           </section>

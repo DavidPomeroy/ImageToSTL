@@ -3,7 +3,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ToolNav from "@/components/ToolNav";
-import { SectionHeading } from "@/components/Inputs";
+import { SectionHeading, ResetButton } from "@/components/Inputs";
+import { useStoredState } from "@/components/useStoredState";
 import LabelControls, { type LabelSettings } from "@/components/LabelControls";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import PrintSummary from "@/components/PrintSummary";
@@ -152,8 +153,14 @@ function AlignPicker({
 }
 
 export default function LabelPage() {
-  const [settings, setSettings] = useState<LabelSettings>(DEFAULT_SETTINGS);
-  const [entries, setEntries] = useState<LabelEntry[]>([DEFAULT_ENTRY]);
+  const [settings, setSettings, resetSettings] = useStoredState<LabelSettings>(
+    "label.settings",
+    DEFAULT_SETTINGS
+  );
+  const [entries, setEntries] = useStoredState<LabelEntry[]>(
+    "label.entries",
+    () => [DEFAULT_ENTRY]
+  );
   const patchSettings = useCallback(
     (p: Partial<LabelSettings>) => setSettings((c) => ({ ...c, ...p })),
     []
@@ -481,9 +488,10 @@ export default function LabelPage() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,420px)_1fr]">
           <aside className="space-y-6">
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
-              <SectionHeading className="mb-3">
-                Label settings
-              </SectionHeading>
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <SectionHeading>Label settings</SectionHeading>
+                <ResetButton onClick={resetSettings} />
+              </div>
               <LabelControls v={settings} onChange={patchSettings} />
             </div>
 

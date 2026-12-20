@@ -3,7 +3,13 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolNav from "@/components/ToolNav";
-import { Card, SectionHeading } from "@/components/Inputs";
+import {
+  Card,
+  SectionHeading,
+  ResetButton,
+  PrefillNotice,
+} from "@/components/Inputs";
+import { useStoredState } from "@/components/useStoredState";
 import BoxControls, {
   type BoxControlValues,
 } from "@/components/BoxControls";
@@ -81,7 +87,10 @@ function BoxPreview2D({
 }
 
 export default function BoxPage() {
-  const [cfg, setCfg] = useState<BoxControlValues>(DEFAULT_CFG);
+  const [cfg, setCfg, resetCfg] = useStoredState<BoxControlValues>(
+    "box.cfg",
+    DEFAULT_CFG
+  );
   const patch = useCallback(
     (p: Partial<BoxControlValues>) => setCfg((c) => ({ ...c, ...p })),
     []
@@ -92,6 +101,8 @@ export default function BoxPage() {
   const [result, setResult] = useState<BoxResult | null>(null);
   const [processing, setProcessing] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
+  /** True when the plate settings were carried over from Image → 3D. */
+  const [prefill, setPrefill] = useState(false);
   /** Shape centre on the plate (0.5 = centred); set from the Image → 3D copy. */
   const [shapeCentre, setShapeCentre] = useState({ cx: 0.5, cy: 0.5 });
 
@@ -100,6 +111,7 @@ export default function BoxPage() {
   useEffect(() => {
     const p = takeBoxPrefill();
     if (!p) return;
+    setPrefill(true);
     setCfg((c) => ({
       ...c,
       shapeType: p.shapeType,
@@ -212,14 +224,22 @@ export default function BoxPage() {
           </p>
         </header>
 
+        {prefill && (
+          <PrefillNotice
+            message="Loaded the plate outline, size and thickness from Image → 3D."
+            onDismiss={() => setPrefill(false)}
+          />
+        )}
+
         <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
           <aside className="space-y-6">
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <SectionHeading>
-                  Box settings
-                </SectionHeading>
-                {processing && <Spinner label="Updating…" />}
+                <SectionHeading>Box settings</SectionHeading>
+                <div className="flex items-center gap-3">
+                  {processing && <Spinner label="Updating…" />}
+                  <ResetButton onClick={resetCfg} />
+                </div>
               </div>
               <BoxControls v={cfg} onChange={patch} />
             </Card>

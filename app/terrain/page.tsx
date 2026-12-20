@@ -3,7 +3,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolNav from "@/components/ToolNav";
-import { Card, SectionHeading } from "@/components/Inputs";
+import { Card, SectionHeading, ResetButton } from "@/components/Inputs";
+import { useStoredState } from "@/components/useStoredState";
 import Dropzone from "@/components/Dropzone";
 import TerrainControls, {
   DEFAULT_BAND_COLORS,
@@ -94,7 +95,10 @@ const DEFAULT_CFG: TerrainControlValues = {
 const PREVIEW_MAX = 128;
 
 export default function TerrainPage() {
-  const [cfg, setCfg] = useState<TerrainControlValues>(DEFAULT_CFG);
+  const [cfg, setCfg, resetCfg] = useStoredState<TerrainControlValues>(
+    "terrain.cfg",
+    DEFAULT_CFG
+  );
   const patch = useCallback(
     (p: Partial<TerrainControlValues>) => setCfg((c) => ({ ...c, ...p })),
     []
@@ -567,10 +571,11 @@ export default function TerrainPage() {
 
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <SectionHeading>
-                  2 · Terrain settings
-                </SectionHeading>
-                {processing && <Spinner label="Updating…" />}
+                <SectionHeading>2 · Terrain settings</SectionHeading>
+                <div className="flex items-center gap-3">
+                  {processing && <Spinner label="Updating…" />}
+                  <ResetButton onClick={resetCfg} />
+                </div>
               </div>
               <TerrainControls v={cfg} onChange={patch} />
             </Card>

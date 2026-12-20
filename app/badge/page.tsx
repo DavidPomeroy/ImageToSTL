@@ -3,7 +3,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ToolNav from "@/components/ToolNav";
-import { Card, SectionHeading } from "@/components/Inputs";
+import { Card, SectionHeading, ResetButton } from "@/components/Inputs";
+import { useStoredState } from "@/components/useStoredState";
 import BadgeControls, { type BadgeControlValues } from "@/components/BadgeControls";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import PrintSummary from "@/components/PrintSummary";
@@ -53,7 +54,10 @@ const DEFAULT_CFG: BadgeControlValues = {
 };
 
 export default function BadgePage() {
-  const [cfg, setCfg] = useState<BadgeControlValues>(DEFAULT_CFG);
+  const [cfg, setCfg, resetCfg] = useStoredState<BadgeControlValues>(
+    "badge.cfg",
+    DEFAULT_CFG
+  );
   const patch = useCallback(
     (p: Partial<BadgeControlValues>) => setCfg((c) => ({ ...c, ...p })),
     []
@@ -255,10 +259,11 @@ export default function BadgePage() {
           <aside className="space-y-6">
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <SectionHeading>
-                  Design
-                </SectionHeading>
-                {processing && <Spinner label="Updating…" />}
+                <SectionHeading>Design</SectionHeading>
+                <div className="flex items-center gap-3">
+                  {processing && <Spinner label="Updating…" />}
+                  <ResetButton onClick={resetCfg} />
+                </div>
               </div>
               <BadgeControls
                 v={cfg}

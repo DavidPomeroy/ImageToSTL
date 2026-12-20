@@ -3,7 +3,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolNav from "@/components/ToolNav";
-import { Card, SectionHeading } from "@/components/Inputs";
+import { Card, SectionHeading, ResetButton } from "@/components/Inputs";
+import { useStoredState } from "@/components/useStoredState";
 import DrawersControls, {
   type DrawersControlValues,
 } from "@/components/DrawersControls";
@@ -109,7 +110,10 @@ function DrawersPreview2D({
 
 
 export default function DrawersPage() {
-  const [cfg, setCfg] = useState<DrawersControlValues>(DEFAULT_CFG);
+  const [cfg, setCfg, resetCfg] = useStoredState<DrawersControlValues>(
+    "drawers.cfg",
+    DEFAULT_CFG
+  );
   const patch = useCallback(
     (p: Partial<DrawersControlValues>) => setCfg((c) => ({ ...c, ...p })),
     []
@@ -436,10 +440,11 @@ export default function DrawersPage() {
           <aside className="space-y-6">
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <SectionHeading>
-                  Drawer cabinet settings
-                </SectionHeading>
-                {processing && <Spinner label="Updating…" />}
+                <SectionHeading>Drawer cabinet settings</SectionHeading>
+                <div className="flex items-center gap-3">
+                  {processing && <Spinner label="Updating…" />}
+                  <ResetButton onClick={resetCfg} />
+                </div>
               </div>
               <DrawersControls
                 v={cfg}

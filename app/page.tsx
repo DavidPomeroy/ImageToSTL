@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import Dropzone from "@/components/Dropzone";
 import Controls from "@/components/Controls";
 import ToolNav from "@/components/ToolNav";
-import { Card, SectionHeading } from "@/components/Inputs";
+import { Card, SectionHeading, ResetButton } from "@/components/Inputs";
 import PaletteEditor from "@/components/PaletteEditor";
 import Preview2D from "@/components/Preview2D";
 import PrintSummary from "@/components/PrintSummary";
@@ -35,6 +35,12 @@ const Preview3D = dynamic(() => import("@/components/Preview3D"), {
     </div>
   ),
 });
+
+const IMAGE_SETTINGS_KEY = "i2stl.image.settings";
+const PRINT_MODES: readonly PrintMode[] = ["mosaic", "layered", "lithophane", "cmyk"];
+function isPrintMode(v: unknown): v is PrintMode {
+  return (PRINT_MODES as readonly string[]).includes(v as string);
+}
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [v, setV] = useState(value);
@@ -96,6 +102,107 @@ export default function Home() {
   const shapePos = useMemo(() => ({ cx: shapeCx, cy: shapeCy }), [shapeCx, shapeCy]);
   const debouncedShapePos = useDebouncedValue(shapePos, 120);
 
+  // ---- Persist the plate settings across reloads (localStorage) ----
+  // The snapshot is restored once after mount and saved whenever it changes;
+  // the uploaded image and palette are rebuilt from the file itself.
+  const settingsSnapshot = useMemo(
+    () => ({
+      mode, colorCount, resolution, widthMm, depthMm, layerHeight,
+      minThickness, colorLayers, whiteMinLayers, whiteMaxLayers,
+      mosaicTopMm, mosaicBaseColor, smooth, shapeType, shapeCx, shapeCy,
+      shapeSize, shapeCropW, shapeCropH, borderMm, curveDeg,
+    }),
+    [
+      mode, colorCount, resolution, widthMm, depthMm, layerHeight,
+      minThickness, colorLayers, whiteMinLayers, whiteMaxLayers,
+      mosaicTopMm, mosaicBaseColor, smooth, shapeType, shapeCx, shapeCy,
+      shapeSize, shapeCropW, shapeCropH, borderMm, curveDeg,
+    ]
+  );
+  const [settingsHydrated, setSettingsHydrated] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(IMAGE_SETTINGS_KEY);
+      if (raw) {
+        const s = JSON.parse(raw) as Record<string, unknown>;
+        if (isPrintMode(s.mode)) setMode(s.mode);
+        const setNum = (key: string, set: (v: number) => void) => {
+          const v = s[key];
+          if (typeof v === "number" && Number.isFinite(v)) set(v);
+        };
+        setNum("colorCount", setColorCount);
+        setNum("resolution", setResolution);
+        setNum("widthMm", setWidthMm);
+        setNum("depthMm", setDepthMm);
+        setNum("layerHeight", setLayerHeight);
+        setNum("minThickness", setMinThickness);
+        setNum("colorLayers", setColorLayers);
+        setNum("whiteMinLayers", setWhiteMinLayers);
+        setNum("whiteMaxLayers", setWhiteMaxLayers);
+        setNum("mosaicTopMm", setMosaicTopMm);
+        setNum("shapeSize", setShapeSize);
+        setNum("shapeCx", setShapeCx);
+        setNum("shapeCy", setShapeCy);
+        setNum("shapeCropW", setShapeCropW);
+        setNum("shapeCropH", setShapeCropH);
+        setNum("borderMm", setBorderMm);
+        setNum("curveDeg", setCurveDeg);
+        if (typeof s.smooth === "boolean") setSmooth(s.smooth);
+        if (typeof s.shapeType === "string") {
+          setShapeType(s.shapeType as ShapeType);
+        }
+        if (
+          Array.isArray(s.mosaicBaseColor) &&
+          s.mosaicBaseColor.length === 3 &&
+          s.mosaicBaseColor.every((v) => typeof v === "number")
+        ) {
+          setMosaicBaseColor(s.mosaicBaseColor as RGB);
+        }
+      }
+    } catch {
+      /* ignore unreadable stored settings */
+    }
+    setSettingsHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!settingsHydrated) return;
+    try {
+      window.localStorage.setItem(
+        IMAGE_SETTINGS_KEY,
+        JSON.stringify(settingsSnapshot)
+      );
+    } catch {
+      /* storage may be unavailable */
+    }
+  }, [settingsHydrated, settingsSnapshot]);
+
+  const resetSettings = useCallback(() => {
+    setMode("mosaic");
+    setColorCount(4);
+    setResolution(120);
+    setWidthMm(100);
+    setDepthMm(5);
+    setLayerHeight(0.2);
+    setMinThickness(0.8);
+    setColorLayers(4);
+    setWhiteMinLayers(2);
+    setWhiteMaxLayers(16);
+    setMosaicTopMm(0.8);
+    setMosaicBaseColor([24, 24, 27]);
+    setSmooth(false);
+    setShapeType("rectangle");
+    setShapeCx(0.5);
+    setShapeCy(0.5);
+    setShapeSize(1);
+    setShapeCropW(0.8);
+    setShapeCropH(0.8);
+    setBorderMm(0);
+    setCurveDeg(0);
+  }, []);
+
   const onFile = useCallback((file: File) => {
     setUploadError(null);
     const url = URL.createObjectURL(file);
@@ -114,6 +221,61 @@ export default function Home() {
       setUploadError(
         `Couldn’t read “${file.name}” — try a PNG, JPG or WebP image.`
       );
+    };
+    img.src = url;
+  }, []);
+
+  // Generate a small flat-colour test picture so the pipeline can be tried
+  // without hunting for a file.
+  const loadSample = useCallback(() => {
+    const c = document.createElement("canvas");
+    c.width = 480;
+    c.height = 320;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    const sky = ctx.createLinearGradient(0, 0, 0, 320);
+    sky.addColorStop(0, "#f97316");
+    sky.addColorStop(0.55, "#fbbf24");
+    sky.addColorStop(0.56, "#0ea5e9");
+    sky.addColorStop(1, "#1e3a8a");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, 480, 320);
+    ctx.fillStyle = "#fde68a";
+    ctx.beginPath();
+    ctx.arc(340, 120, 52, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#312e81";
+    ctx.beginPath();
+    ctx.moveTo(0, 250);
+    ctx.lineTo(120, 170);
+    ctx.lineTo(210, 235);
+    ctx.lineTo(320, 140);
+    ctx.lineTo(480, 260);
+    ctx.lineTo(480, 320);
+    ctx.lineTo(0, 320);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#1e1b4b";
+    ctx.beginPath();
+    ctx.moveTo(0, 300);
+    ctx.lineTo(150, 240);
+    ctx.lineTo(300, 300);
+    ctx.lineTo(480, 250);
+    ctx.lineTo(480, 320);
+    ctx.lineTo(0, 320);
+    ctx.closePath();
+    ctx.fill();
+    const url = c.toDataURL("image/png");
+    const img = new Image();
+    img.onload = () => {
+      setImage(img);
+      setImageName("sample");
+      setUploadError(null);
+      setImageUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return url;
+      });
+      setFitNonce((n) => n + 1);
     };
     img.src = url;
   }, []);
@@ -369,10 +531,11 @@ export default function Home() {
 
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <SectionHeading>
-                  2 · Print settings
-                </SectionHeading>
-                {processing && <Spinner label="Updating…" />}
+                <SectionHeading>2 · Print settings</SectionHeading>
+                <div className="flex items-center gap-3">
+                  {processing && <Spinner label="Updating…" />}
+                  <ResetButton onClick={resetSettings} />
+                </div>
               </div>
               <Controls
                 mode={mode}
@@ -534,9 +697,16 @@ export default function Home() {
                   </li>
                   <li>
                     <span className="text-emerald-400">3 —</span> Download a 3MF
-                    (or 4 STLs) and assign filaments in your slicer
+                    (or an STL zip) and assign filaments in your slicer
                   </li>
                 </ol>
+                <button
+                  type="button"
+                  onClick={loadSample}
+                  className="mt-6 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-sm font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+                >
+                  Try a sample image
+                </button>
                   </>
                 )}
               </div>

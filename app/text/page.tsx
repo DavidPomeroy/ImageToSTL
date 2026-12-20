@@ -11,6 +11,8 @@ import TextControls, {
 import ToolNav from "@/components/ToolNav";
 import { Card, SectionHeading } from "@/components/Inputs";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
+import { ResetButton } from "@/components/Inputs";
+import { useStoredState } from "@/components/useStoredState";
 import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTLZip } from "@/lib/exporters";
 import { rgbToHex } from "@/lib/quantize";
@@ -31,23 +33,28 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return v;
 }
 
+const DEFAULT_CFG: TextControlValues = {
+  fontIdx: 4,
+  customFamily: null,
+  bold: false,
+  italic: false,
+  firstLetterScale: 1,
+  lineHeight: 1.15,
+  widthMm: 120,
+  outlineMm: 2.5,
+  insetMm: 0.9,
+  baseHeightMm: 3,
+  topHeightMm: 1.2,
+  bg: [139, 92, 246],
+  fg: [245, 245, 245],
+};
+
 export default function TextPage() {
-  const [text, setText] = useState("Hello");
-  const [cfg, setCfg] = useState<TextControlValues>({
-    fontIdx: 4,
-    customFamily: null,
-    bold: false,
-    italic: false,
-    firstLetterScale: 1,
-    lineHeight: 1.15,
-    widthMm: 120,
-    outlineMm: 2.5,
-    insetMm: 0.9,
-    baseHeightMm: 3,
-    topHeightMm: 1.2,
-    bg: [139, 92, 246],
-    fg: [245, 245, 245],
-  });
+  const [text, setText] = useStoredState("text.value", "Hello");
+  const [cfg, setCfg, resetCfg] = useStoredState<TextControlValues>(
+    "text.cfg",
+    DEFAULT_CFG
+  );
   const [fontLoading, setFontLoading] = useState(false);
   const [fitNonce, setFitNonce] = useState(0);
   const [busy, setBusy] = useState<"3mf" | "stl" | null>(null);
@@ -239,7 +246,15 @@ export default function TextPage() {
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
                 <SectionHeading>2 · Font and colours</SectionHeading>
-                {(processing || !fontReady) && <Spinner label="Updating…" />}
+                <div className="flex items-center gap-3">
+                  {(processing || !fontReady) && <Spinner label="Updating…" />}
+                  <ResetButton
+                    onClick={() => {
+                      resetCfg();
+                      setText("Hello");
+                    }}
+                  />
+                </div>
               </div>
               <TextControls v={cfg} onChange={patch} onUploadFont={onUploadFont} fontLoading={fontLoading} />
             </Card>

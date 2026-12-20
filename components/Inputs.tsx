@@ -1,7 +1,66 @@
 "use client";
 
 import { hexToRgb, rgbToHex, type RGB } from "@/lib/quantize";
+import Link from "next/link";
 import type { ReactNode } from "react";
+
+/** Small "Reset" button for a settings card header — restores defaults. */
+export function ResetButton({
+  onClick,
+  label = "Reset to defaults",
+}: {
+  onClick: () => void;
+  label?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className="rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+    >
+      Reset
+    </button>
+  );
+}
+
+/**
+ * Dismissible banner shown when Frame/Box settings were carried over from
+ * Image → 3D, with a link back to the plate that produced them.
+ */
+export function PrefillNotice({
+  message,
+  onDismiss,
+}: {
+  message: ReactNode;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200"
+    >
+      <span>{message}</span>
+      <span className="flex items-center gap-2">
+        <Link
+          href="/"
+          className="rounded border border-emerald-400/40 px-2 py-1 font-medium transition-colors hover:bg-emerald-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+        >
+          Back to Image → 3D
+        </Link>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss"
+          className="px-1 text-emerald-300/80 transition-colors hover:text-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+        >
+          ✕
+        </button>
+      </span>
+    </div>
+  );
+}
 
 /** Shared card shell used by every tool's panels. */
 export function Card({

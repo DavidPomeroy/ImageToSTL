@@ -3,7 +3,13 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ToolNav from "@/components/ToolNav";
-import { Card, SectionHeading } from "@/components/Inputs";
+import {
+  Card,
+  SectionHeading,
+  ResetButton,
+  PrefillNotice,
+} from "@/components/Inputs";
+import { useStoredState } from "@/components/useStoredState";
 import FrameControls, {
   type FrameControlValues,
 } from "@/components/FrameControls";
@@ -89,7 +95,10 @@ function FramePreview2D({
 }
 
 export default function FramePage() {
-  const [cfg, setCfg] = useState<FrameControlValues>(DEFAULT_CFG);
+  const [cfg, setCfg, resetCfg] = useStoredState<FrameControlValues>(
+    "frame.cfg",
+    DEFAULT_CFG
+  );
   const patch = useCallback(
     (p: Partial<FrameControlValues>) => setCfg((c) => ({ ...c, ...p })),
     []
@@ -100,6 +109,8 @@ export default function FramePage() {
   const [result, setResult] = useState<FrameResult | null>(null);
   const [processing, setProcessing] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
+  /** True when the plate settings were carried over from Image → 3D. */
+  const [prefill, setPrefill] = useState(false);
   /** Shape centre on the plate (0.5 = centred); set from the Image → 3D copy. */
   const [shapeCentre, setShapeCentre] = useState({ cx: 0.5, cy: 0.5 });
 
@@ -108,6 +119,7 @@ export default function FramePage() {
   useEffect(() => {
     const p = takeFramePrefill();
     if (!p) return;
+    setPrefill(true);
     setCfg((c) => ({
       ...c,
       shapeType: p.shapeType,
@@ -228,14 +240,22 @@ export default function FramePage() {
           </p>
         </header>
 
+        {prefill && (
+          <PrefillNotice
+            message="Loaded the plate outline, size, thickness and curvature from Image → 3D."
+            onDismiss={() => setPrefill(false)}
+          />
+        )}
+
         <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
           <aside className="space-y-6">
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <SectionHeading>
-                  Frame settings
-                </SectionHeading>
-                {processing && <Spinner label="Updating…" />}
+                <SectionHeading>Frame settings</SectionHeading>
+                <div className="flex items-center gap-3">
+                  {processing && <Spinner label="Updating…" />}
+                  <ResetButton onClick={resetCfg} />
+                </div>
               </div>
               <FrameControls v={cfg} onChange={patch} />
             </Card>

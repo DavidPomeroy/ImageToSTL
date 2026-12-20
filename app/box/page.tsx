@@ -234,7 +234,7 @@ export default function BoxPage() {
         )}
 
         <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <aside className="space-y-6">
+          <aside className="space-y-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
                 <SectionHeading>Box settings</SectionHeading>
@@ -273,13 +273,6 @@ export default function BoxPage() {
                       <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
                         3D preview
                       </h3>
-                      <button
-                        type="button"
-                        onClick={() => setFitNonce((n) => n + 1)}
-                        className="text-xs text-zinc-500 hover:text-zinc-300"
-                      >
-                        Reset view
-                      </button>
                     </div>
                     <div className="relative h-96 bg-zinc-950">
                       <PreviewGeneric

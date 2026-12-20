@@ -115,6 +115,9 @@ export default function PreviewGeneric({
   const fittedFor = useRef(-1);
   /** Largest model dimension from the last build, for "Reset view". */
   const fitDims = useRef<{ maxDim: number } | null>(null);
+  /** Latest fitView (for keyboard shortcuts) and pointer-over state. */
+  const fitViewRef = useRef<(() => void) | null>(null);
+  const hovered = useRef(false);
   const orbitRef = useRef(0);
   /** Live slide state: `t` is linear 0..1 progress, eased when applied. */
   const slideRef = useRef<{
@@ -429,6 +432,36 @@ export default function PreviewGeneric({
     controls.update();
   }, []);
 
+  fitViewRef.current = fitView;
+
+  // Keyboard shortcuts while the pointer is over this preview:
+  // R resets the view, S toggles auto-rotate. Ignored while typing.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!hovered.current || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === "INPUT" ||
+          t.tagName === "TEXTAREA" ||
+          t.tagName === "SELECT" ||
+          t.isContentEditable)
+      ) {
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (k === "r") {
+        e.preventDefault();
+        fitViewRef.current?.();
+      } else if (k === "s") {
+        e.preventDefault();
+        setSpin((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // re-centre when the user picks a different orbit target
   useEffect(() => {
     orbitRef.current = orbit;
@@ -449,7 +482,11 @@ export default function PreviewGeneric({
   }
 
   return (
-    <div className="relative h-full w-full">
+    <div
+      className="relative h-full w-full"
+      onPointerEnter={() => (hovered.current = true)}
+      onPointerLeave={() => (hovered.current = false)}
+    >
       <div ref={containerRef} className="h-full w-full" />
       <div className="absolute left-2 top-2 flex items-center gap-3 rounded-lg border border-zinc-700/70 bg-zinc-900/85 px-2.5 py-1.5 text-xs text-zinc-300 shadow-lg backdrop-blur">
         <label

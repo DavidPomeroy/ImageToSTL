@@ -500,7 +500,7 @@ export default function LabelPage() {
         </header>
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,420px)_1fr]">
-          <aside className="space-y-6">
+          <aside className="space-y-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <SectionHeading>Label settings</SectionHeading>
@@ -725,13 +725,6 @@ export default function LabelPage() {
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
                   3D preview
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => setFitNonce((n) => n + 1)}
-                  className="text-xs text-zinc-500 hover:text-zinc-300"
-                >
-                  Reset view
-                </button>
               </div>
               <div className="relative h-96 bg-zinc-950">
                 {result && (

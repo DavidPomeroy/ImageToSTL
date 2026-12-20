@@ -41,6 +41,10 @@ import {
 } from "@/lib/terrainTiles";
 import { bboxFromCenter, type LatLng } from "@/lib/geo";
 import { saveBlob } from "@/lib/download";
+import {
+  SAMPLE_HEIGHTMAP_NAME,
+  sampleHeightmapDataUrl,
+} from "@/lib/sampleImage";
 
 const MapPicker = dynamic(() => import("@/components/MapPicker"), {
   ssr: false,
@@ -164,6 +168,19 @@ export default function TerrainPage() {
       setFitNonce((n) => n + 1);
     };
     img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  }, []);
+
+  // Load a generated grayscale heightmap so the tool can be tried offline.
+  const loadSample = useCallback(() => {
+    const url = sampleHeightmapDataUrl();
+    if (!url) return;
+    const img = new Image();
+    img.onload = () => {
+      setImage(img);
+      setImageName(SAMPLE_HEIGHTMAP_NAME);
+      setFitNonce((n) => n + 1);
+    };
     img.src = url;
   }, []);
 
@@ -518,7 +535,7 @@ export default function TerrainPage() {
         </header>
 
         <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
-          <aside className="space-y-6">
+          <aside className="space-y-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
             <Card>
               <div className="mb-3 flex items-center justify-between gap-3">
                 <SectionHeading>
@@ -558,7 +575,19 @@ export default function TerrainPage() {
 
                 </>
               ) : (
-                <Dropzone onFile={onFile} fileName={image ? imageName : null} />
+                <>
+                  <Dropzone
+                    onFile={onFile}
+                    fileName={image ? imageName : null}
+                  />
+                  <button
+                    type="button"
+                    onClick={loadSample}
+                    className="mt-2 w-full rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-sm font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+                  >
+                    Try a sample heightmap
+                  </button>
+                </>
               )}
               {rasterError && (
                 <p className="mt-2 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs leading-relaxed text-amber-300/90">
@@ -626,13 +655,6 @@ export default function TerrainPage() {
                       <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
                         3D preview
                       </h3>
-                      <button
-                        type="button"
-                        onClick={() => setFitNonce((n) => n + 1)}
-                        className="text-xs text-zinc-500 hover:text-zinc-300"
-                      >
-                        Reset view
-                      </button>
                     </div>
                     <div className="relative h-96 bg-zinc-950">
                       <PreviewGeneric

@@ -9,6 +9,7 @@ import {
   type ShapeType,
 } from "@/lib/shapes";
 import Slider from "@/components/Slider";
+import { Collapsible } from "@/components/Inputs";
 import { useState } from "react";
 
 const ALWAYS_SHAPES: [ShapeType, string][] = [
@@ -135,6 +136,22 @@ export default function Controls(props: {
   const cmyk = props.mode === "cmyk";
   const mosaic = props.mode === "mosaic";
   const paletteMode = props.mode === "mosaic" || props.mode === "layered";
+  const shapeLabel =
+    props.shapeType === "rectangle"
+      ? "Full rectangle"
+      : props.shapeType === "custom"
+        ? "Custom crop"
+        : (SHAPE_CATEGORIES.flatMap((c) => c.shapes).find(
+            (s) => s.type === props.shapeType
+          )?.label ?? props.shapeType);
+  const shapeHint = [
+    shapeLabel,
+    props.borderMm > 0 ? `border ${props.borderMm} mm` : null,
+    props.curveDeg > 0 ? `${props.curveDeg}°` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <div className="space-y-4">
       <div>
@@ -203,262 +220,271 @@ export default function Controls(props: {
         />
       )}
 
-      <Slider
-        label="Resolution (longest side)"
-        value={props.resolution}
-        min={32}
-        max={512}
-        step={8}
-        unit=" px"
-        onChange={props.onResolution}
-      />
-      <div>
-        <div className="mb-1 text-sm text-zinc-300">Shape</div>
-        <ShapePicker
-          shapeType={props.shapeType}
-          onShapeType={props.onShapeType}
-        />
-        {props.shapeType === "custom" ? (
-          <>
-            <div className="mt-3 space-y-2">
-              <Slider
-                label="Crop width"
-                value={Math.round(props.shapeCropW * 100)}
-                min={5}
-                max={100}
-                step={5}
-                unit="%"
-                onChange={(v) => props.onShapeCropW(v / 100)}
-              />
-              <Slider
-                label="Crop height"
-                value={Math.round(props.shapeCropH * 100)}
-                min={5}
-                max={100}
-                step={5}
-                unit="%"
-                onChange={(v) => props.onShapeCropH(v / 100)}
-              />
-            </div>
-            <p className="text-xs leading-relaxed text-zinc-500">
-              Click or drag on the preview to position the crop. Width/height
-              are fractions of the image — everything outside the rectangle is
-              cut away.
-            </p>
-          </>
-        ) : (
-          props.shapeType !== "rectangle" && (
-          <>
-            <div className="mt-3">
-              <Slider
-                label="Shape size"
-                value={Math.round(props.shapeSize * 100)}
-                min={5}
-                max={150}
-                step={5}
-                unit="%"
-                onChange={(v) => props.onShapeSize(v / 100)}
-              />
-            </div>
-            <p className="text-xs leading-relaxed text-zinc-500">
-              Click or drag on the preview to position the shape. The outline
-              is cut along the exact shape, so straight sides and curves come
-              out smooth — not stepped along the pixel grid.
-            </p>
-            </>
-          )
-        )}
-      </div>
-
-      <Slider
-        label="Border width"
-        value={props.borderMm}
-        min={0}
-        max={5}
-        step={0.25}
-        unit=" mm"
-        onChange={props.onBorderMm}
-      />
-      {props.borderMm > 0 && (
-        <p className="-mt-2 text-xs leading-relaxed text-zinc-500">
-          {layered
-            ? "Border prints in Filament 1."
-            : cmyk
-              ? "Border prints solid dark (full CMY + max white)."
-              : mosaic
-                ? props.mosaicTopMm < props.depthMm - 1e-9
-                  ? "Border prints in the base color."
-                  : "Border prints in Filament 1 (no base slab)."
-                : "Border prints at maximum thickness (darkest backlit)."}
-        </p>
-      )}
-      <Slider
-        label="Curvature"
-        value={props.curveDeg}
-        min={0}
-        max={360}
-        step={10}
-        unit="°"
-        onChange={props.onCurveDeg}
-      />
-      {props.curveDeg > 0 && (
-        <p className="-mt-2 text-xs leading-relaxed text-zinc-500">
-          The plate bends around a vertical axis — image surface faces outward.
-          360° closes into a cylinder (with a tiny printable seam gap).
-        </p>
-      )}
-
-      <Slider
-        label="Plate width"
-        value={props.widthMm}
-        min={40}
-        max={300}
-        step={5}
-        unit=" mm"
-        onChange={props.onWidthMm}
-      />
-
-      {litho && (
-        <Slider
-          label="Min thickness (bright areas)"
-          value={props.minThickness}
-          min={0.4}
-          max={2}
-          step={0.2}
-          unit=" mm"
-          onChange={props.onMinThickness}
-        />
-      )}
-      {!cmyk && (
-        <Slider
-          label={
-            litho
-              ? "Max thickness (dark areas)"
-              : layered
-                ? "Total height (max)"
-                : "Thickness (Z depth)"
-          }
-          value={props.depthMm}
-          min={2}
-          max={12}
-          step={0.5}
-          unit=" mm"
-          onChange={props.onDepthMm}
-        />
-      )}
-
-      {mosaic && (
-        <>
-          <Slider
-            label="Top color thickness"
-            value={props.mosaicTopMm}
-            min={0.2}
-            max={props.depthMm}
-            step={0.2}
-            unit=" mm"
-            onChange={props.onMosaicTopMm}
+      <Collapsible title="Shape & edge" defaultOpen hint={shapeHint}>
+        <div>
+          <div className="mb-1 text-sm text-zinc-300">Shape</div>
+          <ShapePicker
+            shapeType={props.shapeType}
+            onShapeType={props.onShapeType}
           />
-          {props.mosaicTopMm < props.depthMm - 1e-9 ? (
+          {props.shapeType === "custom" ? (
             <>
-              <div className="flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 py-2">
-                <label
-                  className="relative h-9 w-9 shrink-0 cursor-pointer overflow-hidden rounded-md border border-zinc-600"
-                  title="Click to change the base color"
-                >
-                  <span
-                    className="pointer-events-none absolute inset-0"
-                    style={{ backgroundColor: rgbToHex(props.mosaicBaseColor) }}
-                  />
-                  <input
-                    type="color"
-                    aria-label="Base color"
-                    value={rgbToHex(props.mosaicBaseColor)}
-                    onChange={(e) => props.onMosaicBaseColor(hexToRgb(e.target.value))}
-                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                  />
-                </label>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-sm font-medium text-zinc-200">
-                      Base color
-                    </span>
-                    <span className="font-mono text-xs uppercase text-zinc-500">
-                      {rgbToHex(props.mosaicBaseColor)}
-                    </span>
-                  </div>
-                  <div className="text-xs tabular-nums text-zinc-500">
-                    Solid slab under the color skin
-                  </div>
-                </div>
+              <div className="mt-3 space-y-2">
+                <Slider
+                  label="Crop width"
+                  value={Math.round(props.shapeCropW * 100)}
+                  min={5}
+                  max={100}
+                  step={5}
+                  unit="%"
+                  onChange={(v) => props.onShapeCropW(v / 100)}
+                />
+                <Slider
+                  label="Crop height"
+                  value={Math.round(props.shapeCropH * 100)}
+                  min={5}
+                  max={100}
+                  step={5}
+                  unit="%"
+                  onChange={(v) => props.onShapeCropH(v / 100)}
+                />
               </div>
-              <p className="-mt-2 text-xs leading-relaxed text-zinc-500">
-                The plate prints as a solid base in this color with a thin color
-                skin on top — snapping to whole print layers.
+              <p className="text-xs leading-relaxed text-zinc-500">
+                Click or drag on the preview to position the crop. Width/height
+                are fractions of the image — everything outside the rectangle is
+                cut away.
               </p>
             </>
           ) : (
-            <p className="-mt-2 text-xs leading-relaxed text-zinc-500">
-              The color skin covers the full thickness — full-height color
-              columns, no base slab.
-            </p>
+            props.shapeType !== "rectangle" && (
+              <>
+                <div className="mt-3">
+                  <Slider
+                    label="Shape size"
+                    value={Math.round(props.shapeSize * 100)}
+                    min={5}
+                    max={150}
+                    step={5}
+                    unit="%"
+                    onChange={(v) => props.onShapeSize(v / 100)}
+                  />
+                </div>
+                <p className="text-xs leading-relaxed text-zinc-500">
+                  Click or drag on the preview to position the shape. The outline
+                  is cut along the exact shape, so straight sides and curves come
+                  out smooth — not stepped along the pixel grid.
+                </p>
+              </>
+            )
           )}
-        </>
-      )}
-
-      {cmyk && (
-        <>
-          <Slider
-            label="Layers per color channel (max)"
-            value={props.colorLayers}
-            min={1}
-            max={8}
-            step={1}
-            unit=""
-            onChange={props.onColorLayers}
-          />
-          <Slider
-            label="White layers (min)"
-            value={props.whiteMinLayers}
-            min={1}
-            max={6}
-            step={1}
-            unit=""
-            onChange={props.onWhiteMinLayers}
-          />
-          <Slider
-            label="White layers (max)"
-            value={props.whiteMaxLayers}
-            min={4}
-            max={30}
-            step={1}
-            unit=""
-            onChange={props.onWhiteMaxLayers}
-          />
-        </>
-      )}
-
-      {(layered || litho || cmyk || mosaic) && (
-        <>
-          <Slider
-            label="Print layer height"
-            value={props.layerHeight}
-            min={0.08}
-            max={0.3}
-            step={0.04}
-            unit=" mm"
-            onChange={props.onLayerHeight}
-          />
-          <p className="text-xs leading-relaxed text-zinc-500">
-            {cmyk
-              ? "All color and white steps are whole print layers — slice with this layer height."
-              : litho
-                ? "Thickness steps snap to whole print layers — slice with this layer height for clean level changes."
+        </div>
+        <Slider
+          label="Border width"
+          value={props.borderMm}
+          min={0}
+          max={5}
+          step={0.25}
+          unit=" mm"
+          onChange={props.onBorderMm}
+        />
+        {props.borderMm > 0 && (
+          <p className="-mt-2 text-xs leading-relaxed text-zinc-500">
+            {layered
+              ? "Border prints in Filament 1."
+              : cmyk
+                ? "Border prints solid dark (full CMY + max white)."
                 : mosaic
-                  ? "Total height and the top color skin snap to whole print layers — slice with the same layer height you set here."
-                  : "Band boundaries snap to whole print layers — slice with the same layer height you set here."}
+                  ? props.mosaicTopMm < props.depthMm - 1e-9
+                    ? "Border prints in the base color."
+                    : "Border prints in Filament 1 (no base slab)."
+                  : "Border prints at maximum thickness (darkest backlit)."}
           </p>
-        </>
-      )}
+        )}
+        <Slider
+          label="Curvature"
+          value={props.curveDeg}
+          min={0}
+          max={360}
+          step={10}
+          unit="°"
+          onChange={props.onCurveDeg}
+        />
+        {props.curveDeg > 0 && (
+          <p className="-mt-2 text-xs leading-relaxed text-zinc-500">
+            The plate bends around a vertical axis — image surface faces outward.
+            360° closes into a cylinder (with a tiny printable seam gap).
+          </p>
+        )}
+      </Collapsible>
+
+      <Collapsible
+        title="Size & thickness"
+        defaultOpen
+        hint={`${props.widthMm} × ${props.depthMm} mm`}
+      >
+        <Slider
+          label="Plate width"
+          value={props.widthMm}
+          min={40}
+          max={300}
+          step={5}
+          unit=" mm"
+          onChange={props.onWidthMm}
+        />
+
+        {litho && (
+          <Slider
+            label="Min thickness (bright areas)"
+            value={props.minThickness}
+            min={0.4}
+            max={2}
+            step={0.2}
+            unit=" mm"
+            onChange={props.onMinThickness}
+          />
+        )}
+        {!cmyk && (
+          <Slider
+            label={
+              litho
+                ? "Max thickness (dark areas)"
+                : layered
+                  ? "Total height (max)"
+                  : "Thickness (Z depth)"
+            }
+            value={props.depthMm}
+            min={2}
+            max={12}
+            step={0.5}
+            unit=" mm"
+            onChange={props.onDepthMm}
+          />
+        )}
+
+        {mosaic && (
+          <>
+            <Slider
+              label="Top color thickness"
+              value={props.mosaicTopMm}
+              min={0.2}
+              max={props.depthMm}
+              step={0.2}
+              unit=" mm"
+              onChange={props.onMosaicTopMm}
+            />
+            {props.mosaicTopMm < props.depthMm - 1e-9 ? (
+              <>
+                <div className="flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 py-2">
+                  <label
+                    className="relative h-9 w-9 shrink-0 cursor-pointer overflow-hidden rounded-md border border-zinc-600"
+                    title="Click to change the base color"
+                  >
+                    <span
+                      className="pointer-events-none absolute inset-0"
+                      style={{ backgroundColor: rgbToHex(props.mosaicBaseColor) }}
+                    />
+                    <input
+                      type="color"
+                      aria-label="Base color"
+                      value={rgbToHex(props.mosaicBaseColor)}
+                      onChange={(e) =>
+                        props.onMosaicBaseColor(hexToRgb(e.target.value))
+                      }
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    />
+                  </label>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm font-medium text-zinc-200">
+                        Base color
+                      </span>
+                      <span className="font-mono text-xs uppercase text-zinc-500">
+                        {rgbToHex(props.mosaicBaseColor)}
+                      </span>
+                    </div>
+                    <div className="text-xs tabular-nums text-zinc-500">
+                      Solid slab under the color skin
+                    </div>
+                  </div>
+                </div>
+                <p className="-mt-2 text-xs leading-relaxed text-zinc-500">
+                  The plate prints as a solid base in this color with a thin
+                  color skin on top — snapping to whole print layers.
+                </p>
+              </>
+            ) : (
+              <p className="-mt-2 text-xs leading-relaxed text-zinc-500">
+                The color skin covers the full thickness — full-height color
+                columns, no base slab.
+              </p>
+            )}
+          </>
+        )}
+        {cmyk && (
+          <>
+            <Slider
+              label="Layers per color channel (max)"
+              value={props.colorLayers}
+              min={1}
+              max={8}
+              step={1}
+              unit=""
+              onChange={props.onColorLayers}
+            />
+            <Slider
+              label="White layers (min)"
+              value={props.whiteMinLayers}
+              min={1}
+              max={6}
+              step={1}
+              unit=""
+              onChange={props.onWhiteMinLayers}
+            />
+            <Slider
+              label="White layers (max)"
+              value={props.whiteMaxLayers}
+              min={4}
+              max={30}
+              step={1}
+              unit=""
+              onChange={props.onWhiteMaxLayers}
+            />
+          </>
+        )}
+      </Collapsible>
+
+      <Collapsible
+        title="Print tuning"
+        hint={`${props.resolution} px · ${props.layerHeight} mm layers`}
+      >
+        <Slider
+          label="Resolution (longest side)"
+          value={props.resolution}
+          min={32}
+          max={512}
+          step={8}
+          unit=" px"
+          onChange={props.onResolution}
+        />
+        <Slider
+          label="Print layer height"
+          value={props.layerHeight}
+          min={0.08}
+          max={0.3}
+          step={0.04}
+          unit=" mm"
+          onChange={props.onLayerHeight}
+        />
+        <p className="text-xs leading-relaxed text-zinc-500">
+          {cmyk
+            ? "All color and white steps are whole print layers — slice with this layer height."
+            : litho
+              ? "Thickness steps snap to whole print layers — slice with this layer height for clean level changes."
+              : mosaic
+                ? "Total height and the top color skin snap to whole print layers — slice with the same layer height you set here."
+                : "Band boundaries snap to whole print layers — slice with the same layer height you set here."}
+        </p>
+      </Collapsible>
     </div>
   );
 }

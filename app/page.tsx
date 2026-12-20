@@ -503,7 +503,7 @@ export default function Home() {
         </header>
 
         <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <aside className="space-y-6">
+          <aside className="space-y-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
             <Card>
               <SectionHeading className="mb-3">
                 1 · Upload image
@@ -871,7 +871,7 @@ export default function Home() {
                       />
                     )}
                     <span className="pointer-events-none absolute bottom-3 left-3 text-xs text-zinc-500">
-                      Drag to orbit · scroll to zoom
+                      Drag to orbit · scroll to zoom · R reset view · S spin
                     </span>
                   </div>
 

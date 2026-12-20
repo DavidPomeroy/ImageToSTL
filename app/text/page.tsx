@@ -247,7 +247,7 @@ export default function TextPage() {
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-zinc-400">Freestanding outlined text: a background-colour rim with a raised foreground-colour inner section. Upload a script font for a decorative look.</p>
         </header>
         <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <aside className="space-y-6">
+          <aside className="space-y-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
             <Card>
               <SectionHeading className="mb-3">1 · Your text</SectionHeading>
               <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Hello" style={{ fontFamily: effFamily }} className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-2xl text-zinc-100 focus:border-emerald-500/60 focus:outline-none" />
@@ -295,9 +295,6 @@ export default function TextPage() {
                   <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/50">
                     <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-2">
                       <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">3D preview</h3>
-                      <button type="button" onClick={() => setFitNonce((n) => n + 1)} className="text-xs text-zinc-500 hover:text-zinc-300">
-                        Reset view
-                      </button>
                     </div>
                     <div className="relative h-96 bg-zinc-950">
                       <PreviewGeneric parts={result.meshes} bboxMm={result.bboxMm} centerMm={result.centerMm} fitNonce={fitNonce} />

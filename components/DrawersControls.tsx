@@ -52,6 +52,8 @@ export interface DrawersControlValues {
 /** The image side of the decoration, owned by the page. */
 export interface DrawersDecorUi {
   fileName: string | null;
+  /** Optional error line (too large / unreadable image). */
+  error?: string | null;
   onFile: (file: File) => void;
   /** Optional: load a generated sample image as the decoration. */
   onSample?: () => void;
@@ -357,6 +359,7 @@ export default function DrawersControls({
         <Dropzone
           onFile={decor.onFile}
           fileName={decor.fileName}
+          error={decor.error}
           note="PNG · JPG · WebP — line art can be filled; other transparent areas stay empty"
         />
         {decor.onSample && !decor.fileName && (

@@ -23,7 +23,15 @@ import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { downscaleImageData } from "@/lib/pipeline";
 import { buildCoaster, type CoasterResult } from "@/lib/coaster";
 import { autoPalette, collectPixels, type RGB } from "@/lib/quantize";
-import { saveBlob } from "@/lib/download";
+import { safeFileBase, saveBlob } from "@/lib/download";
+import {
+  DEFAULT_COASTER_CFG as DEFAULT_CFG,
+  normalizeCoasterCfg,
+} from "@/lib/toolSettings";
+import { emitToast } from "@/lib/toast";
+import { checkImagePixels } from "@/lib/uploadGuard";
+import { saveToolImage } from "@/lib/projectStore";
+import { useStoredToolImage } from "@/components/useStoredToolImage";
 import { SAMPLE_IMAGE_NAME, sampleImageDataUrl } from "@/lib/sampleImage";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
@@ -44,54 +52,72 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return v;
 }
 
-const DEFAULT_CFG: CoasterControlValues = {
-  shape: "circle",
-  sizeMm: 100,
-  baseMm: 3,
-  rimMm: 4,
-  cornerMm: 10,
-  mode: "mosaic",
-  depthMm: 1,
-  resolution: 300,
-  baseColor: [24, 24, 27],
-  colorCount: 4,
-  reliefInvert: false,
-};
-
 export default function CoasterPage() {
   const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<CoasterControlValues>(
     "coaster.cfg",
     DEFAULT_CFG,
-    "coaster"
+    "coaster",
+    normalizeCoasterCfg
   );
   const patch = useCallback(
     (p: Partial<CoasterControlValues>) => setCfg((c) => ({ ...c, ...p })),
-    []
+    [setCfg]
   );
 
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [imageName, setImageName] = useState("coaster");
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [palette, setPalette] = useState<RGB[]>([]);
   const [fitNonce, setFitNonce] = useState(0);
   const [busy, setBusy] = useState<"3mf" | "stl" | null>(null);
   const [result, setResult] = useState<CoasterResult | null>(null);
   const [processing, setProcessing] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
+  const [buildError, setBuildError] = useState<string | null>(null);
 
   const debRes = useDebouncedValue(cfg.resolution, 150);
   const debCfg = useDebouncedValue(cfg, 200);
 
-  const onFile = useCallback((file: File) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
+  // Restore the last uploaded image from IndexedDB (a reload keeps the
+  // picture as well as the settings); a new drop wins over a slow restore.
+  const { touch: touchRestore } = useStoredToolImage(
+    "coaster",
+    (img, name, url) => {
       setImage(img);
-      setImageName(file.name.replace(/\.[^.]+$/, "") || "coaster");
+      setImageName(name);
+      setUploadError(null);
       setFitNonce((n) => n + 1);
-    };
-    img.onerror = () => URL.revokeObjectURL(url);
-    img.src = url;
-  }, []);
+      URL.revokeObjectURL(url); // the decoded bitmap stays usable
+    }
+  );
+
+  const onFile = useCallback(
+    (file: File) => {
+      touchRestore();
+      setUploadError(null);
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const problem = checkImagePixels(file.name, img);
+        if (problem) {
+          URL.revokeObjectURL(url);
+          setUploadError(problem);
+          return;
+        }
+        const name = file.name.replace(/\.[^.]+$/, "") || "coaster";
+        setImage(img);
+        setImageName(name);
+        setFitNonce((n) => n + 1);
+        void saveToolImage("coaster", name, file);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        setUploadError(`Couldn’t read “${file.name}” — try a PNG, JPG or WebP image.`);
+      };
+      img.src = url;
+    },
+    [touchRestore]
+  );
 
   // Load the generated sample picture so a coaster can be tried quickly.
   const loadSample = useCallback(() => {
@@ -145,9 +171,13 @@ export default function CoasterPage() {
           reliefInvert: debCfg.reliefInvert,
         });
         setResult(r);
+        setBuildError(null);
       } catch (e) {
         console.error(e);
         setResult(null);
+        setBuildError(
+          "Couldn’t build the coaster with these settings — try a different shape, size or resolution."
+        );
       } finally {
         setProcessing(false);
         setShowLoading(false);
@@ -158,7 +188,7 @@ export default function CoasterPage() {
       clearTimeout(t);
       clearTimeout(id);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [imageData, palette, debCfg]);
 
   const parts = useMemo(
@@ -182,7 +212,7 @@ export default function CoasterPage() {
 
   const pixelArea = result ? result.pixelSizeMm ** 2 : 0;
   const fileBase = useMemo(
-    () => `${imageName}-coaster-${cfg.shape}`,
+    () => `${safeFileBase(imageName, "coaster")}-coaster-${cfg.shape}`,
     [imageName, cfg.shape]
   );
 
@@ -191,6 +221,9 @@ export default function CoasterPage() {
     setBusy("3mf");
     try {
       saveBlob(await build3MF(parts), `${fileBase}.3mf`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the 3MF — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -205,6 +238,9 @@ export default function CoasterPage() {
       } else {
         saveBlob(await buildSTLZip(parts), `${fileBase}-stl.zip`);
       }
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the STL — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -240,7 +276,11 @@ export default function CoasterPage() {
                 </SectionHeading>
                 {processing && <Spinner label="Updating…" />}
               </div>
-              <Dropzone onFile={onFile} fileName={image ? imageName : null} />
+              <Dropzone
+                onFile={onFile}
+                fileName={image ? imageName : null}
+                error={uploadError}
+              />
             </Card>
 
             <Card>
@@ -380,8 +420,13 @@ export default function CoasterPage() {
               </>
             ) : (
               <div className="flex h-96 flex-col items-center justify-center gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/50 px-6 text-center text-sm text-zinc-500">
-                <span>
-                  {image ? "Building…" : "Upload an image to make a coaster."}
+                <span
+                  role={image && buildError ? "alert" : undefined}
+                  className={image && buildError ? "text-amber-300" : undefined}
+                >
+                  {image
+                    ? (buildError ?? "Building…")
+                    : "Upload an image to make a coaster."}
                 </span>
                 {!image && (
                   <button

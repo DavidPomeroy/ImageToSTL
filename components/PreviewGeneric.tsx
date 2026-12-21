@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { rgbToHex, type RGB } from "@/lib/quantize";
+import { saveBlob } from "@/lib/download";
+import { emitToast } from "@/lib/toast";
 import { usePrintProfile } from "./ProfileProvider";
 
 export interface PreviewPart {
@@ -16,6 +18,15 @@ export interface PreviewPart {
 /** Default world-space (background) colour: a neutral grey. */
 const DEFAULT_WORLD_COLOR = "#808080";
 const WORLD_COLOR_KEY = "i2stl.worldColor";
+
+/** True when the user asked the browser/OS to reduce motion. */
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 /** A selectable orbit target: index 0 is the whole model, 1..n the parts. */
 interface OrbitTarget {
@@ -31,6 +42,13 @@ interface SceneCtx {
   grid: THREE.GridHelper;
   /** Printer-bed outline (centred on the origin, in scene XZ). */
   bed: THREE.LineLoop;
+  renderer: THREE.WebGLRenderer;
+  /**
+   * Clipping plane applied to every part material: normal (0,-1,0), so a
+   * constant h keeps world-Y ≤ h — a horizontal "slice" of the preview.
+   * Off (whole model) while the constant is a large value.
+   */
+  clipPlane: THREE.Plane;
   /** Orbit targets: [0] = whole model, then one per (non-empty) part. */
   targets: OrbitTarget[];
 }
@@ -132,8 +150,31 @@ export default function PreviewGeneric({
   const [glError, setGlError] = useState(false);
   /** 0 = whole model ("world space"); 1..n = the part at that index. */
   const [orbit, setOrbit] = useState(0);
-  /** Auto-rotate: stops on the first drag; the Spin button resumes it. */
-  const [spin, setSpin] = useState(true);
+  /** Auto-rotate: off under prefers-reduced-motion; stops on the first drag;
+   *  the Spin button resumes it. */
+  const [spin, setSpin] = useState(() => !prefersReducedMotion());
+  /** True while the OS/browser asks for reduced motion (drawer slide skipped). */
+  const [reduceMotion, setReduceMotion] = useState(() => prefersReducedMotion());
+  /** Preview slice height as a percentage of the model height (0 = off). */
+  const [clipPct, setClipPct] = useState(0);
+  /** World-Y extent of the current model (its printed height). */
+  const heightRef = useRef(0);
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => {
+      setReduceMotion(mq.matches);
+      if (mq.matches) setSpin(false);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   // only parts with geometry can be orbited around
   const objects = useMemo(
@@ -156,6 +197,9 @@ export default function PreviewGeneric({
     })();
     if (!renderer) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // Per-material clipping planes (the "Clip" preview slider).
+    renderer.localClippingEnabled = true;
+    const clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);
     renderer.domElement.addEventListener("webglcontextlost", (e) => {
       e.preventDefault();
       setGlError(true);
@@ -218,7 +262,7 @@ export default function PreviewGeneric({
       if (!s) return;
       const target = s.open ? 1 : 0;
       if (s.t !== target) {
-        const step = dt / s.durationMs;
+        const step = s.durationMs <= 0 ? 1 : dt / s.durationMs;
         s.t =
           s.t < target
             ? Math.min(target, s.t + step)
@@ -253,7 +297,7 @@ export default function PreviewGeneric({
     ro.observe(container);
     resize();
 
-    ctxRef.current = { scene, camera, controls, group, grid, bed, targets: [] };
+    ctxRef.current = { scene, camera, controls, group, grid, bed, renderer, clipPlane, targets: [] };
 
     return () => {
       ro.disconnect();
@@ -338,13 +382,14 @@ export default function PreviewGeneric({
     slideRef.current = {
       open: motion.open,
       offset: motion.offset,
-      durationMs: Math.max(1, motion.durationMs ?? 900),
+      // Reduced motion: jump straight to the end state, no easing.
+      durationMs: reduceMotion ? 0 : Math.max(1, motion.durationMs ?? 900),
       match: motion.match,
       // keep whatever progress is already on screen, so a mid-flight toggle
       // carries on from where it is; a fresh slide starts closed
-      t: slideRef.current?.t ?? 0,
+      t: reduceMotion ? (motion.open ? 1 : 0) : (slideRef.current?.t ?? 0),
     };
-  }, [motion]);
+  }, [motion, reduceMotion]);
 
   // rebuild geometry only when the model changes
   useEffect(() => {
@@ -371,6 +416,8 @@ export default function PreviewGeneric({
         color: new THREE.Color(rgbToHex(part.color)),
         roughness: 0.8,
         metalness: 0.02,
+        // One shared plane; driven by the "Clip" slider (constant 1e6 = off).
+        clippingPlanes: [ctx.clipPlane],
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.name = part.name ?? "";
@@ -386,6 +433,7 @@ export default function PreviewGeneric({
     group.position.set(-centerMm.x, 0, centerMm.y);
     const maxDim = Math.max(bboxMm.x, bboxMm.y, bboxMm.z, 10);
     fitDims.current = { maxDim };
+    heightRef.current = Math.max(bboxMm.z, 0.1);
     ctx.grid.scale.setScalar(maxDim / 200);
 
     // drop the selection if the model now has fewer objects
@@ -411,6 +459,29 @@ export default function PreviewGeneric({
       aimAt(ctx, orbitRef.current);
     }
   }, [objects, bboxMm, centerMm, fitNonce]);
+
+  // "Clip" slider: keep the slice plane at the chosen fraction of the model's
+  // height (0% = off, constant far above the model). The render loop draws
+  // every frame, so only the constant needs updating.
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    ctx.clipPlane.constant =
+      clipPct <= 0 ? 1e6 : (clipPct / 100) * heightRef.current + 0.001;
+  }, [clipPct, bboxMm.z]);
+
+  // Download the current view as a PNG (rendered fresh so the canvas buffer
+  // is populated even without preserveDrawingBuffer).
+  const saveScreenshot = useCallback(() => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    const canvas = ctx.renderer.domElement;
+    ctx.renderer.render(ctx.scene, ctx.camera);
+    canvas.toBlob((blob) => {
+      if (blob) saveBlob(blob, "preview.png");
+      else emitToast("Couldn’t save the preview image");
+    }, "image/png");
+  }, []);
 
   // Frame the whole model again — same framing as the automatic fit on load
   // or when the parent bumps `fitNonce`.
@@ -522,6 +593,33 @@ export default function PreviewGeneric({
           }`}
         >
           Spin
+        </button>
+        <label
+          className="flex items-center gap-1.5"
+          title="Slice the preview at a height — 0% shows the whole model"
+        >
+          <span className="text-zinc-400">Clip</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={clipPct}
+            onChange={(e) => setClipPct(Number(e.target.value))}
+            aria-label="Clip height (%)"
+            className="w-16 accent-emerald-500"
+          />
+          <span className="w-8 tabular-nums text-zinc-500">
+            {clipPct > 0 ? `${clipPct}%` : "off"}
+          </span>
+        </label>
+        <button
+          type="button"
+          onClick={saveScreenshot}
+          title="Download the current view as a PNG image"
+          className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-400 transition-colors hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+        >
+          Save PNG
         </button>
         {objects.length > 1 && (
           <label className="flex items-center gap-1.5" title="Orbit around">

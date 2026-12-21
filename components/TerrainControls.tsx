@@ -2,16 +2,7 @@
 
 import { Slider, Swatch } from "@/components/TextControls";
 import type { RGB } from "@/lib/quantize";
-
-/** Hypsometric ramp (low → high) used for the stepped colour bands. */
-export const DEFAULT_BAND_COLORS: RGB[] = [
-  [46, 110, 66],
-  [120, 150, 80],
-  [176, 155, 96],
-  [140, 110, 84],
-  [205, 205, 205],
-  [245, 245, 245],
-];
+import { DEFAULT_BAND_COLORS } from "@/lib/toolSettings";
 
 export interface TerrainControlValues {
   source: "upload" | "map";
@@ -25,6 +16,8 @@ export interface TerrainControlValues {
   /** Snap relief heights to whole print layers (0 = no snapping). */
   layerHeight: number;
   bands: number;
+  /** Multi-colour: flatten bands into terraced plateaus instead of keeping detail. */
+  stepped: boolean;
   bandColors: RGB[];
   color: RGB;
   frameEnabled: boolean;
@@ -231,9 +224,16 @@ export default function TerrainControls({
             />
           ))}
           <p className="text-xs leading-relaxed text-zinc-500">
-            Elevation is stepped into flat colour plateaus and stacked — one
-            extruder per band.
+            Colour changes at horizontal layers by height — the relief keeps its
+            full detail. One extruder per band; or print with one extruder and
+            swap filament at the band heights.
           </p>
+          <Toggle
+            label="Stepped contour plateaus"
+            hint="Flatten each band to its ceiling for a terraced contour-map look (loses the relief detail inside each band)"
+            checked={v.stepped}
+            onChange={(stepped) => onChange({ stepped })}
+          />
         </div>
       )}
 

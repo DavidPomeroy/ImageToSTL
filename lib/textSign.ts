@@ -8,7 +8,7 @@
 // 3D preview with the image page.
 
 import { buildSmoothExtrudedGeometry } from "./smoothExtrude";
-import { buildHeightfieldGeometry, type TriangleSoup } from "./mesh";
+import type { TriangleSoup } from "./mesh";
 import { rgbToHex, type RGB } from "./quantize";
 
 export interface TextSignInput {
@@ -674,7 +674,7 @@ export function buildTextSign(
   fg: RGB
 ): TextSignResult {
   const pxPerMm = 1 / input.pixelMm;
-  const { mask: glyph, firstMask, gw, gh } = rasterizeText(input, pxPerMm);
+  const { mask: glyph, gw, gh } = rasterizeText(input, pxPerMm);
   const warnings: string[] = [];
   const n = gw * gh;
 

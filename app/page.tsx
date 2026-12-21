@@ -20,19 +20,28 @@ import { usePrintProfile } from "@/components/ProfileProvider";
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import {
   downscaleImageData,
-  meshPartPositions,
-  processImageData,
   type PrintMode,
   type ProcessedImage,
 } from "@/lib/pipeline";
+import { runGeometryTask, isCancelled } from "@/lib/geometryRunner";
+import type { JobPart } from "@/lib/geometryJobs";
 import { autoPalette, collectPixels, type RGB } from "@/lib/quantize";
 import { customRectBounds, type ShapeType } from "@/lib/shapes";
 import { curveRadius } from "@/lib/curve";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { saveFramePrefill, FRAME_SHAPE_TYPES } from "@/lib/framePrefill";
 import { saveBoxPrefill, BOX_SHAPE_TYPES } from "@/lib/boxPrefill";
-import { saveBlob } from "@/lib/download";
+import { saveBlob, safeFileBase } from "@/lib/download";
 import { decodeState, shareUrl, syncUrlState } from "@/lib/urlState";
+import {
+  DEFAULT_IMAGE_SETTINGS,
+  normalizeImageSettings,
+} from "@/lib/toolSettings";
+import { emitToast } from "@/lib/toast";
+import { checkImagePixels } from "@/lib/uploadGuard";
+import { saveToolImage } from "@/lib/projectStore";
+import { useStoredToolImage } from "@/components/useStoredToolImage";
+import { readSvgSize } from "@/lib/svgInput";
 import { SAMPLE_IMAGE_NAME, sampleImageDataUrl } from "@/lib/sampleImage";
 
 const Preview3D = dynamic(() => import("@/components/Preview3D"), {
@@ -45,10 +54,7 @@ const Preview3D = dynamic(() => import("@/components/Preview3D"), {
 });
 
 const IMAGE_SETTINGS_KEY = "i2stl.image.settings";
-const PRINT_MODES: readonly PrintMode[] = ["mosaic", "layered", "lithophane", "cmyk"];
-function isPrintMode(v: unknown): v is PrintMode {
-  return (PRINT_MODES as readonly string[]).includes(v as string);
-}
+const D = DEFAULT_IMAGE_SETTINGS;
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [v, setV] = useState(value);
@@ -65,46 +71,53 @@ export default function Home() {
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [imageName, setImageName] = useState("image");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const [mode, setMode] = useState<PrintMode>("mosaic");
-  const [colorCount, setColorCount] = useState(4);
-  const [resolution, setResolution] = useState(120);
-  const [widthMm, setWidthMm] = useState(100);
-  const [depthMm, setDepthMm] = useState(5);
-  const [layerHeight, setLayerHeight] = useState(0.2);
-  const [minThickness, setMinThickness] = useState(0.8);
-  const [colorLayers, setColorLayers] = useState(4);
-  const [whiteMinLayers, setWhiteMinLayers] = useState(2);
-  const [whiteMaxLayers, setWhiteMaxLayers] = useState(16);
-  const [mosaicTopMm, setMosaicTopMm] = useState(0.8);
-  const [mosaicBaseColor, setMosaicBaseColor] = useState<RGB>([24, 24, 27]);
+  const [mode, setMode] = useState<PrintMode>(D.mode);
+  const [colorCount, setColorCount] = useState(D.colorCount);
+  const [resolution, setResolution] = useState(D.resolution);
+  const [widthMm, setWidthMm] = useState(D.widthMm);
+  const [depthMm, setDepthMm] = useState(D.depthMm);
+  const [layerHeight, setLayerHeight] = useState(D.layerHeight);
+  const [minThickness, setMinThickness] = useState(D.minThickness);
+  const [colorLayers, setColorLayers] = useState(D.colorLayers);
+  const [whiteMinLayers, setWhiteMinLayers] = useState(D.whiteMinLayers);
+  const [whiteMaxLayers, setWhiteMaxLayers] = useState(D.whiteMaxLayers);
+  const [mosaicTopMm, setMosaicTopMm] = useState(D.mosaicTopMm);
+  const [mosaicBaseColor, setMosaicBaseColor] = useState<RGB>(() => [
+    ...D.mosaicBaseColor,
+  ]);
   const [palette, setPalette] = useState<RGB[]>([]);
   const [fitNonce, setFitNonce] = useState(0);
-  const [smooth, setSmooth] = useState(false);
-  const [shapeType, setShapeType] = useState<ShapeType>("rectangle");
-  const [shapeCx, setShapeCx] = useState(0.5);
-  const [shapeCy, setShapeCy] = useState(0.5);
-  const [shapeSize, setShapeSize] = useState(1);
-  const [shapeCropW, setShapeCropW] = useState(0.8);
-  const [shapeCropH, setShapeCropH] = useState(0.8);
-  const [borderMm, setBorderMm] = useState(0);
-  const [curveDeg, setCurveDeg] = useState(0);
+  const [smooth, setSmooth] = useState(D.smooth);
+  const [shapeType, setShapeType] = useState<ShapeType>(D.shapeType);
+  const [shapeCx, setShapeCx] = useState(D.shapeCx);
+  const [shapeCy, setShapeCy] = useState(D.shapeCy);
+  const [shapeSize, setShapeSize] = useState(D.shapeSize);
+  const [shapeCropW, setShapeCropW] = useState(D.shapeCropW);
+  const [shapeCropH, setShapeCropH] = useState(D.shapeCropH);
+  const [borderMm, setBorderMm] = useState(D.borderMm);
+  const [curveDeg, setCurveDeg] = useState(D.curveDeg);
   const [busy, setBusy] = useState<"3mf" | "stl" | null>(null);
   /** Set when an uploaded file cannot be decoded as an image. */
   const [uploadError, setUploadError] = useState<string | null>(null);
+  /** Declared size of an uploaded SVG (vector source rendered at print res). */
+  const [svgSize, setSvgSize] = useState<{ width: number; height: number } | null>(
+    null
+  );
+  /** Set when the mesh builder throws for the current settings. */
+  const [buildError, setBuildError] = useState<string | null>(null);
 
   // Regenerating the plate after a settings change is heavy (quantization +
   // mesh building), so it is computed asynchronously with a loading indicator
   // instead of synchronously freezing the UI during render.
   const [processed, setProcessed] = useState<ProcessedImage | null>(null);
-  const [exportParts, setExportParts] = useState<
-    ReturnType<typeof meshPartPositions>
-  >([]);
+  const [exportParts, setExportParts] = useState<JobPart[]>([]);
   /** True from the moment settings change until the new model is ready. */
   const [processing, setProcessing] = useState(false);
   /** The overlay/spinner only appears if processing outlasts a short grace
    *  period, so snappy recalculations don't flash a loading state. */
   const [showLoading, setShowLoading] = useState(false);
-  const processingRun = useRef(0);
+  /** Build progress (0..1) reported by the geometry worker. */
+  const [buildProgress, setBuildProgress] = useState(0);
 
   const debouncedResolution = useDebouncedValue(resolution, 150);
   const shapePos = useMemo(() => ({ cx: shapeCx, cy: shapeCy }), [shapeCx, shapeCy]);
@@ -130,55 +143,44 @@ export default function Home() {
   const [settingsHydrated, setSettingsHydrated] = useState(false);
 
   useEffect(() => {
+    // Settings come from the URL (?image=) or localStorage — both are untrusted
+    // input, so they go through the tool's schema before being applied: unknown
+    // enum values fall back to defaults and every number is clamped to its
+    // slider range (lib/toolSettings.ts).
     try {
-      const fromUrl = decodeState<Record<string, unknown>>("image");
-      const raw = fromUrl
-        ? null
-        : window.localStorage.getItem(IMAGE_SETTINGS_KEY);
-      const stored =
-        fromUrl ??
-        (raw ? (JSON.parse(raw) as Record<string, unknown>) : null);
-      if (stored) {
-        const s = stored;
-        if (isPrintMode(s.mode)) setMode(s.mode);
-        const setNum = (key: string, set: (v: number) => void) => {
-          const v = s[key];
-          if (typeof v === "number" && Number.isFinite(v)) set(v);
-        };
-        setNum("colorCount", setColorCount);
-        setNum("resolution", setResolution);
-        setNum("widthMm", setWidthMm);
-        setNum("depthMm", setDepthMm);
-        setNum("layerHeight", setLayerHeight);
-        setNum("minThickness", setMinThickness);
-        setNum("colorLayers", setColorLayers);
-        setNum("whiteMinLayers", setWhiteMinLayers);
-        setNum("whiteMaxLayers", setWhiteMaxLayers);
-        setNum("mosaicTopMm", setMosaicTopMm);
-        setNum("shapeSize", setShapeSize);
-        setNum("shapeCx", setShapeCx);
-        setNum("shapeCy", setShapeCy);
-        setNum("shapeCropW", setShapeCropW);
-        setNum("shapeCropH", setShapeCropH);
-        setNum("borderMm", setBorderMm);
-        setNum("curveDeg", setCurveDeg);
-        if (typeof s.smooth === "boolean") setSmooth(s.smooth);
-        if (typeof s.shapeType === "string") {
-          setShapeType(s.shapeType as ShapeType);
-        }
-        if (
-          Array.isArray(s.mosaicBaseColor) &&
-          s.mosaicBaseColor.length === 3 &&
-          s.mosaicBaseColor.every((v) => typeof v === "number")
-        ) {
-          setMosaicBaseColor(s.mosaicBaseColor as RGB);
-        }
+      const fromUrl = decodeState<unknown>("image");
+      const raw =
+        fromUrl === null ? window.localStorage.getItem(IMAGE_SETTINGS_KEY) : null;
+      const stored = fromUrl !== null ? fromUrl : raw ? JSON.parse(raw) : null;
+      if (stored !== null) {
+        const s = normalizeImageSettings(stored);
+        setMode(s.mode);
+        setColorCount(s.colorCount);
+        setResolution(s.resolution);
+        setWidthMm(s.widthMm);
+        setDepthMm(s.depthMm);
+        setLayerHeight(s.layerHeight);
+        setMinThickness(s.minThickness);
+        setColorLayers(s.colorLayers);
+        setWhiteMinLayers(s.whiteMinLayers);
+        setWhiteMaxLayers(s.whiteMaxLayers);
+        setMosaicTopMm(s.mosaicTopMm);
+        setMosaicBaseColor(s.mosaicBaseColor);
+        setSmooth(s.smooth);
+        setShapeType(s.shapeType);
+        setShapeCx(s.shapeCx);
+        setShapeCy(s.shapeCy);
+        setShapeSize(s.shapeSize);
+        setShapeCropW(s.shapeCropW);
+        setShapeCropH(s.shapeCropH);
+        setBorderMm(s.borderMm);
+        setCurveDeg(s.curveDeg);
       }
     } catch {
       /* ignore unreadable stored settings */
     }
     setSettingsHydrated(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, []);
 
   /** Serialized snapshot last seen, so plain visits don't rewrite the URL. */
@@ -203,50 +205,117 @@ export default function Home() {
   );
 
   const resetSettings = useCallback(() => {
-    setMode("mosaic");
-    setColorCount(4);
-    setResolution(120);
-    setWidthMm(100);
-    setDepthMm(5);
-    setLayerHeight(0.2);
-    setMinThickness(0.8);
-    setColorLayers(4);
-    setWhiteMinLayers(2);
-    setWhiteMaxLayers(16);
-    setMosaicTopMm(0.8);
-    setMosaicBaseColor([24, 24, 27]);
-    setSmooth(false);
-    setShapeType("rectangle");
-    setShapeCx(0.5);
-    setShapeCy(0.5);
-    setShapeSize(1);
-    setShapeCropW(0.8);
-    setShapeCropH(0.8);
-    setBorderMm(0);
-    setCurveDeg(0);
+    setMode(D.mode);
+    setColorCount(D.colorCount);
+    setResolution(D.resolution);
+    setWidthMm(D.widthMm);
+    setDepthMm(D.depthMm);
+    setLayerHeight(D.layerHeight);
+    setMinThickness(D.minThickness);
+    setColorLayers(D.colorLayers);
+    setWhiteMinLayers(D.whiteMinLayers);
+    setWhiteMaxLayers(D.whiteMaxLayers);
+    setMosaicTopMm(D.mosaicTopMm);
+    setMosaicBaseColor([...D.mosaicBaseColor]);
+    setSmooth(D.smooth);
+    setShapeType(D.shapeType);
+    setShapeCx(D.shapeCx);
+    setShapeCy(D.shapeCy);
+    setShapeSize(D.shapeSize);
+    setShapeCropW(D.shapeCropW);
+    setShapeCropH(D.shapeCropH);
+    setBorderMm(D.borderMm);
+    setCurveDeg(D.curveDeg);
   }, []);
 
-  const onFile = useCallback((file: File) => {
-    setUploadError(null);
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      setImage(img);
-      setImageName(file.name.replace(/\.[^.]+$/, "") || "image");
-      setImageUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return url;
-      });
-      setFitNonce((n) => n + 1);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      setUploadError(
-        `Couldn’t read “${file.name}” — try a PNG, JPG or WebP image.`
-      );
-    };
-    img.src = url;
-  }, []);
+  // Restore the last uploaded image from IndexedDB (a reload keeps the
+  // picture as well as the settings); a new drop wins over a slow restore.
+  const { touch: touchRestore } = useStoredToolImage(
+    "image",
+    (img, name, url, blob) => {
+      const restore = (size: { width: number; height: number } | null) => {
+        setSvgSize(size);
+        setImage(img);
+        setImageName(name);
+        setImageUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return url;
+        });
+        setUploadError(null);
+        setFitNonce((n) => n + 1);
+      };
+      if (blob.type === "image/svg+xml") {
+        void blob.text().then((text) => restore(readSvgSize(text)));
+      } else {
+        restore(null);
+      }
+    }
+  );
+
+  const onFile = useCallback(
+    (file: File) => {
+      touchRestore();
+      setUploadError(null);
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const finish = (size: { width: number; height: number } | null) => {
+          const isSvg = file.type === "image/svg+xml";
+          const intrinsic =
+            size ??
+            (img.naturalWidth > 0 && img.naturalHeight > 0
+              ? { width: img.naturalWidth, height: img.naturalHeight }
+              : null);
+          if (isSvg && !intrinsic) {
+            URL.revokeObjectURL(url);
+            setUploadError(
+              `“${file.name}” has no width, height or viewBox — add one to the SVG and try again.`
+            );
+            return;
+          }
+          if (!isSvg) {
+            // Raster images keep the byte/pixel ceilings; vectors are rendered
+            // at the print resolution, so their declared size does not matter.
+            const problem = checkImagePixels(file.name, img);
+            if (problem) {
+              URL.revokeObjectURL(url);
+              setUploadError(problem);
+              return;
+            }
+          }
+          const name = file.name.replace(/\.[^.]+$/, "") || "image";
+          setSvgSize(size);
+          setImage(img);
+          setImageName(name);
+          setImageUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return url;
+          });
+          setFitNonce((n) => n + 1);
+          // Remember the image for the next visit (best effort).
+          void saveToolImage("image", name, file);
+        };
+
+        if (file.type === "image/svg+xml") {
+          file
+            .text()
+            .then(readSvgSize)
+            .catch(() => null)
+            .then(finish);
+        } else {
+          finish(null);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        setUploadError(
+          `Couldn’t read “${file.name}” — try a PNG, JPG, WebP or SVG image.`
+        );
+      };
+      img.src = url;
+    },
+    [touchRestore]
+  );
 
   // Load the generated sample picture so the pipeline can be tried without
   // hunting for a file (shared generator in lib/sampleImage.ts).
@@ -267,10 +336,28 @@ export default function Home() {
     img.src = url;
   }, []);
 
-  const imageData = useMemo(
-    () => (image ? downscaleImageData(image, debouncedResolution) : null),
-    [image, debouncedResolution]
-  );
+  // pixel grid for the current image / print resolution. Vector sources (SVG)
+  // are re-rendered at the requested resolution; a canvas read failure (e.g.
+  // an SVG referencing cross-origin content) becomes an upload error rather
+  // than a crash.
+  const [imageData, setImageData] = useState<ImageData | null>(null);
+  useEffect(() => {
+    if (!image) {
+      setImageData(null);
+      return;
+    }
+    try {
+      setImageData(
+        downscaleImageData(image, debouncedResolution, svgSize ?? undefined)
+      );
+    } catch (e) {
+      console.error(e);
+      setImageData(null);
+      setUploadError(
+        `Couldn’t read “${imageName}” — the image could not be rasterised.`
+      );
+    }
+  }, [image, debouncedResolution, svgSize, imageName]);
 
   // auto-detect palette colors whenever the (downscaled) image or target color count changes
   useEffect(() => {
@@ -289,41 +376,39 @@ export default function Home() {
     ) {
       setProcessed(null);
       setExportParts([]);
+      setBuildError(null);
       setProcessing(false);
       setShowLoading(false);
       return;
     }
-    // Cancel any in-flight run: stale results are discarded via the run id.
-    const runId = ++processingRun.current;
+    // The build runs in a Web Worker (lib/geometryRunner) so dragging a slider
+    // never blocks the page; a new settings change cancels the previous build.
     setProcessing(true);
+    setBuildProgress(0);
 
-    // Show the loading indicator only if the regeneration is still running
-    // after a short grace period (avoids spinner flashing on fast recalcs).
-    const spinnerTimer = setTimeout(() => {
-      if (processingRun.current === runId) setShowLoading(true);
-    }, 120);
+    // Show the loading indicator only if the build is still running after a
+    // short grace period (avoids spinner flashing on fast recalcs).
+    const showTimer = setTimeout(() => setShowLoading(true), 120);
 
-    // Give the browser a moment to paint the spinner (and coalesce rapid
-    // slider changes) before the heavy synchronous work blocks the thread.
-    const workTimer = setTimeout(() => {
-      if (processingRun.current !== runId) return;
-      requestAnimationFrame(() => {
-        if (processingRun.current !== runId) return;
-        const p = processImageData(
-          imageData,
+    let live = true;
+    const task = runGeometryTask<"image">(
+      {
+        kind: "image",
+        args: {
+          imageData: {
+            data: imageData.data,
+            width: imageData.width,
+            height: imageData.height,
+          },
           palette,
           widthMm,
           depthMm,
           mode,
           layerHeight,
           minThickness,
-          {
-            colorLayers,
-            whiteMinLayers,
-            whiteMaxLayers,
-          },
+          cmyk: { colorLayers, whiteMinLayers, whiteMaxLayers },
           smooth,
-          {
+          shapeOpts: {
             shape:
               shapeType === "rectangle"
                 ? undefined
@@ -338,25 +423,47 @@ export default function Home() {
             borderMm,
           },
           curveDeg,
-          mode === "mosaic"
-            ? { topMm: mosaicTopMm, baseColor: mosaicBaseColor }
-            : undefined
-        );
-        if (processingRun.current !== runId) return;
-        setExportParts(
-          meshPartPositions(p).filter((part) => part.positions.length > 0)
-        );
+          mosaicOpts:
+            mode === "mosaic"
+              ? { topMm: mosaicTopMm, baseColor: mosaicBaseColor }
+              : undefined,
+        },
+      },
+      (f) => {
+        if (live) setBuildProgress(f);
+      }
+    );
+
+    task.promise
+      .then(({ processed: p, parts }) => {
+        if (!live) return;
+        setExportParts(parts.filter((part) => part.positions.length > 0));
         setProcessed(p);
+        setBuildError(null);
+      })
+      .catch((e) => {
+        if (!live || isCancelled(e)) return;
+        // A failed build must never leave the tool stuck on "Updating…":
+        // report it and fall back to the empty state.
+        console.error(e);
+        setProcessed(null);
+        setExportParts([]);
+        setBuildError(
+          "Couldn’t build the plate with these settings — try a different shape, size or resolution."
+        );
+      })
+      .finally(() => {
+        if (!live) return;
+        clearTimeout(showTimer);
         setProcessing(false);
         setShowLoading(false);
       });
-    }, 150);
 
     return () => {
-      clearTimeout(spinnerTimer);
-      clearTimeout(workTimer);
+      live = false;
+      clearTimeout(showTimer);
+      task.cancel();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     imageData,
     palette,
@@ -380,18 +487,22 @@ export default function Home() {
     mosaicBaseColor,
   ]);
   const hasGeometry = exportParts.length > 0;
-  const fileBase =
+  const fileBase = `${safeFileBase(imageName, "image")}-${
     mode === "cmyk"
-      ? `${imageName}-cmyk-lithophane`
+      ? "cmyk-lithophane"
       : mode === "lithophane"
-        ? `${imageName}-lithophane`
-        : `${imageName}-${palette.length}color-${mode}`;
+        ? "lithophane"
+        : `${palette.length}color-${mode}`
+  }`;
 
   const download3MF = useCallback(async () => {
     if (!hasGeometry) return;
     setBusy("3mf");
     try {
       saveBlob(await build3MF(exportParts), `${fileBase}.3mf`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the 3MF — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -412,10 +523,13 @@ export default function Home() {
           `${fileBase}-stls.zip`
         );
       }
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the STL — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
-  }, [exportParts, hasGeometry, fileBase]);
+  }, [exportParts, hasGeometry, fileBase, mode]);
 
   const counts = processed ? processed.meshes.map((m) => m.pixelCount) : [];
   const pixelArea = processed ? processed.pixelSizeMm ** 2 : 0;
@@ -644,10 +758,22 @@ export default function Home() {
                     <Spinner label="" />
                     <h3 className="mt-4 text-lg font-medium text-zinc-300">
                       Generating your plate…
+                      {buildProgress > 0
+                        ? ` ${Math.round(buildProgress * 100)}%`
+                        : ""}
                     </h3>
                     <p className="mt-1 max-w-sm text-sm text-zinc-500">
                       Downscaling, quantizing colors and building the meshes —
                       please wait a moment.
+                    </p>
+                  </>
+                ) : buildError ? (
+                  <>
+                    <h3 className="text-lg font-medium text-amber-300">
+                      Couldn’t build the plate
+                    </h3>
+                    <p className="mt-1 max-w-sm text-sm text-zinc-400">
+                      {buildError}
                     </p>
                   </>
                 ) : (
@@ -706,6 +832,7 @@ export default function Home() {
                       Original · {image?.naturalWidth}×{image?.naturalHeight} px
                     </h3>
                     {imageUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element -- object URL preview; next/image cannot optimise blob URLs
                       <img
                         src={imageUrl}
                         alt="Original upload"
@@ -765,7 +892,7 @@ export default function Home() {
                     {showLoading && (
                       <LoadingOverlay
                         title="Regenerating preview…"
-                        hint="Applying your settings — please wait."
+                        hint={`Applying your settings${buildProgress > 0 ? ` — ${Math.round(buildProgress * 100)}%` : ""}.`}
                       />
                     )}
                     <dl className="mt-3 space-y-1 text-xs">
@@ -868,7 +995,7 @@ export default function Home() {
                     {showLoading && (
                       <LoadingOverlay
                         title="Generating model…"
-                        hint="Rebuilding the meshes for your new settings."
+                        hint={`Rebuilding the meshes${buildProgress > 0 ? ` — ${Math.round(buildProgress * 100)}%` : ""}.`}
                       />
                     )}
                     <span className="pointer-events-none absolute bottom-3 left-3 text-xs text-zinc-500">

@@ -13,7 +13,6 @@ import {
 import { useStoredState } from "@/components/useStoredState";
 import Dropzone from "@/components/Dropzone";
 import TerrainControls, {
-  DEFAULT_BAND_COLORS,
   type TerrainControlValues,
 } from "@/components/TerrainControls";
 import { Spinner } from "@/components/Spinner";
@@ -21,19 +20,15 @@ import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
 import { downscaleImageData } from "@/lib/pipeline";
 import {
-  buildTerrainFromHeights,
-  makeGroundSampler,
   normFromElevations,
   normFromImage,
   type TerrainOpts,
   type TerrainResult,
 } from "@/lib/terrain";
-import {
-  buildBuildingParts,
-  fetchBuildings,
-  type BuildingFootprint,
-  type BuildingPart,
-} from "@/lib/buildings";
+import { fetchBuildings, type BuildingFootprint, type BuildingPart } from "@/lib/buildings";
+import { runGeometryTask, isCancelled } from "@/lib/geometryRunner";
+import type { JobPart, TerrainJobArgs } from "@/lib/geometryJobs";
+import { isAbortError } from "@/lib/net";
 import {
   NATIVE_PX,
   fetchElevationRaster,
@@ -42,6 +37,14 @@ import {
 } from "@/lib/terrainTiles";
 import { bboxFromCenter, type LatLng } from "@/lib/geo";
 import { saveBlob } from "@/lib/download";
+import {
+  DEFAULT_TERRAIN_CFG as DEFAULT_CFG,
+  normalizeTerrainCfg,
+} from "@/lib/toolSettings";
+import { emitToast } from "@/lib/toast";
+import { checkImagePixels } from "@/lib/uploadGuard";
+import { saveToolImage } from "@/lib/projectStore";
+import { useStoredToolImage } from "@/components/useStoredToolImage";
 import {
   SAMPLE_HEIGHTMAP_NAME,
   sampleHeightmapDataUrl,
@@ -74,30 +77,6 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return v;
 }
 
-const DEFAULT_CFG: TerrainControlValues = {
-  source: "map",
-  resolution: 160,
-  widthMm: 120,
-  reliefMm: 25,
-  baseMm: 1.5,
-  seaLevelPct: 0,
-  invert: false,
-  autoLevel: true,
-  layerHeight: 0.2,
-  bands: 1,
-  bandColors: DEFAULT_BAND_COLORS.slice(),
-  color: [176, 155, 96],
-  frameEnabled: false,
-  frameWidthMm: 3,
-  frameColor: [60, 60, 60],
-  mapWidthM: 4000,
-  mapHeightM: 4000,
-  buildings: false,
-  metresPerLevel: 3,
-  buildingHeightScale: 1,
-  buildingColor: [130, 130, 135],
-};
-
 /**
  * The live 3D preview is meshed at this grid size at most; the full-resolution
  * model is only built when you download. Keeps interaction smooth.
@@ -108,15 +87,17 @@ export default function TerrainPage() {
   const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<TerrainControlValues>(
     "terrain.cfg",
     DEFAULT_CFG,
-    "terrain"
+    "terrain",
+    normalizeTerrainCfg
   );
   const patch = useCallback(
     (p: Partial<TerrainControlValues>) => setCfg((c) => ({ ...c, ...p })),
-    []
+    [setCfg]
   );
 
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [imageName, setImageName] = useState("heightmap");
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [mapCenter, setMapCenter] = useState<LatLng>({
     lat: 45.9766,
     lng: 7.6585,
@@ -128,12 +109,13 @@ export default function TerrainPage() {
 
   const [result, setResult] = useState<TerrainResult | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [buildError, setBuildError] = useState<string | null>(null);
+  /** Build progress (0..1) reported by the geometry worker. */
+  const [buildProgress, setBuildProgress] = useState(0);
   const [busy, setBusy] = useState<"3mf" | "stl" | null>(null);
   const [fitNonce, setFitNonce] = useState(0);
 
-  const buildRun = useRef(0);
   const mapRun = useRef(0);
-  const locatedRef = useRef(false);
 
   // OSM buildings (map source)
   const [buildings, setBuildings] = useState<BuildingFootprint[]>([]);
@@ -147,11 +129,8 @@ export default function TerrainPage() {
     data: BuildingFootprint[];
   } | null>(null);
 
-  // Geolocation default + "fly the map here" signal for the picker.
-  const [geoDone, setGeoDone] = useState(false);
-  const [flyTo, setFlyTo] = useState<LatLng | null>(null);
-  const [flyNonce, setFlyNonce] = useState(0);
-  const [locStatus, setLocStatus] = useState<string | null>(null);
+  // The map picker's own "use my location" button (◎) requests geolocation
+  // explicitly on click — the page itself never prompts for location on load.
 
   const debCfg = useDebouncedValue(cfg, 250);
   const selection = useMemo(
@@ -160,17 +139,45 @@ export default function TerrainPage() {
   );
   const debSel = useDebouncedValue(selection, 350);
 
-  const onFile = useCallback((file: File) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
+  // Restore the last uploaded heightmap from IndexedDB.
+  const { touch: touchRestore } = useStoredToolImage(
+    "terrain-heightmap",
+    (img, name, url) => {
       setImage(img);
-      setImageName(file.name.replace(/\.[^.]+$/, "") || "heightmap");
+      setImageName(name);
+      setUploadError(null);
       setFitNonce((n) => n + 1);
-    };
-    img.onerror = () => URL.revokeObjectURL(url);
-    img.src = url;
-  }, []);
+      URL.revokeObjectURL(url);
+    }
+  );
+
+  const onFile = useCallback(
+    (file: File) => {
+      touchRestore();
+      setUploadError(null);
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const problem = checkImagePixels(file.name, img);
+        if (problem) {
+          URL.revokeObjectURL(url);
+          setUploadError(problem);
+          return;
+        }
+        const name = file.name.replace(/\.[^.]+$/, "") || "heightmap";
+        setImage(img);
+        setImageName(name);
+        setFitNonce((n) => n + 1);
+        void saveToolImage("terrain-heightmap", name, file);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        setUploadError(`Couldn’t read “${file.name}” — try a PNG, JPG or WebP image.`);
+      };
+      img.src = url;
+    },
+    [touchRestore]
+  );
 
   // Load a generated grayscale heightmap so the tool can be tried offline.
   const loadSample = useCallback(() => {
@@ -195,6 +202,7 @@ export default function TerrainPage() {
       seaLevelNorm: c.seaLevelPct / 100,
       color: c.color,
       bands: c.bands,
+      stepped: c.stepped,
       bandColors: c.bandColors,
       frame: c.frameEnabled
         ? { widthMm: c.frameWidthMm, color: c.frameColor }
@@ -243,64 +251,34 @@ export default function TerrainPage() {
     [debCfg.source, debCfg.invert, debCfg.autoLevel, image, raster]
   );
 
-  // Default the selection to the user's location once, on first load.
-  useEffect(() => {
-    if (locatedRef.current) return;
-    locatedRef.current = true;
-    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
-      setGeoDone(true);
-      return;
-    }
-    let settled = false;
-    const finish = () => {
-      if (!settled) {
-        settled = true;
-        setGeoDone(true);
-      }
-    };
-    const timer = setTimeout(finish, 9000);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const c = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setMapCenter(c);
-        setFlyTo(c);
-        setFlyNonce((n) => n + 1);
-        setLocStatus("Centred on your location — click the map or search to move it.");
-        finish();
-      },
-      () => {
-        setLocStatus("Location unavailable — showing a default area.");
-        finish();
-      },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 600_000 }
-    );
-    return () => clearTimeout(timer);
-  }, []);
-
   // Fetch elevation tiles whenever the map selection (or resolution) settles.
+  // Each selection aborts the previous download (lib/net fetchWithTimeout) so
+  // dragging the map never leaves stale requests running.
   useEffect(() => {
-    if (debCfg.source !== "map" || !geoDone) return;
+    if (debCfg.source !== "map") return;
     const bbox = bboxFromCenter(debSel.center, debSel.w, debSel.h);
     const runId = ++mapRun.current;
+    const controller = new AbortController();
     setRasterBusy(true);
     setRasterError(null);
-    fetchElevationRaster(bbox, NATIVE_PX)
+    fetchElevationRaster(bbox, NATIVE_PX, controller.signal)
       .then((r) => {
         if (mapRun.current === runId) setRaster(r);
       })
       .catch((e: unknown) => {
-        if (mapRun.current !== runId) return;
+        if (mapRun.current !== runId || isAbortError(e)) return;
         setRaster(null);
         setRasterError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
         if (mapRun.current === runId) setRasterBusy(false);
       });
-  }, [debCfg.source, debSel, geoDone]);
+    return () => controller.abort();
+  }, [debCfg.source, debSel]);
 
   // Fetch OSM buildings for the current selection (cached per bbox).
   useEffect(() => {
-    if (debCfg.source !== "map" || !geoDone || !debCfg.buildings) return;
+    if (debCfg.source !== "map" || !debCfg.buildings) return;
     const bbox = bboxFromCenter(debSel.center, debSel.w, debSel.h);
     const key = `${bbox.west},${bbox.south},${bbox.east},${bbox.north}`;
     if (buildingsCache.current?.key === key) {
@@ -309,6 +287,7 @@ export default function TerrainPage() {
       return;
     }
     const runId = ++buildingRun.current;
+    const controller = new AbortController();
     setBuildingsBusy(true);
     setBuildingsError(null);
     setBuildingsNote(null);
@@ -316,6 +295,7 @@ export default function TerrainPage() {
       metresPerLevel: debCfg.metresPerLevel,
       defaultHeightM: 10,
       maxBuildings: 900,
+      signal: controller.signal,
     })
       .then((res) => {
         if (buildingRun.current !== runId) return;
@@ -328,27 +308,31 @@ export default function TerrainPage() {
         );
       })
       .catch((e: unknown) => {
-        if (buildingRun.current !== runId) return;
+        if (buildingRun.current !== runId || isAbortError(e)) return;
         setBuildings([]);
         setBuildingsError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
         if (buildingRun.current === runId) setBuildingsBusy(false);
       });
-  }, [debCfg.source, debCfg.buildings, debSel, geoDone]);
+    return () => controller.abort();
+  }, [debCfg.source, debCfg.buildings, debCfg.metresPerLevel, debSel]);
 
-  // Extrude the fetched footprints onto a given terrain grid.
-  const makeBuildingParts = useCallback(
-    (src: { norm: Float32Array; gw: number; gh: number }, opts: TerrainOpts) => {
-      if (debCfg.source !== "map" || !debCfg.buildings) return [] as BuildingPart[];
-      if (buildings.length === 0 || !raster) return [] as BuildingPart[];
+  // Building-extrusion input for a terrain grid (pure data; the worker rebuilds
+  // the ground sampler itself — see lib/geometryJobs.ts).
+  const buildingsJobArg = useCallback(
+    (
+      src: { norm: Float32Array; gw: number; gh: number }
+    ): TerrainJobArgs["buildings"] | undefined => {
+      if (debCfg.source !== "map" || !debCfg.buildings) return undefined;
+      if (buildings.length === 0 || !raster) return undefined;
       const relief = raster.maxM - raster.minM;
-      if (relief < 1e-3) return [] as BuildingPart[];
+      if (relief < 1e-3) return undefined;
       const bbox = bboxFromCenter(debSel.center, debSel.w, debSel.h);
       const pixelSize = debCfg.widthMm / src.gw;
-      return buildBuildingParts(
-        buildings,
-        {
+      return {
+        footprints: buildings,
+        context: {
           west: bbox.west,
           south: bbox.south,
           east: bbox.east,
@@ -359,48 +343,73 @@ export default function TerrainPage() {
           heightScale: debCfg.buildingHeightScale,
           metresPerLevel: debCfg.metresPerLevel,
           defaultHeightM: 10,
-          groundZ: makeGroundSampler(src.norm, src.gw, src.gh, pixelSize, opts),
         },
-        debCfg.buildingColor
-      );
+        color: debCfg.buildingColor,
+      };
     },
     [debCfg, buildings, raster, debSel]
   );
 
-
   // Rebuild the preview model whenever the source data or settings settle.
-  // Meshed at a capped resolution so dragging sliders stays smooth; the export
-  // builds the full-resolution model on demand.
+  // Meshed at a capped resolution so dragging sliders stays smooth; the build
+  // runs in the Web Worker (lib/geometryRunner) and the export builds the
+  // full-resolution model on demand.
   useEffect(() => {
-    const runId = ++buildRun.current;
     const src = normFor(Math.min(debCfg.resolution, PREVIEW_MAX));
 
     if (!src) {
       setResult(null);
       setBuildingParts([]);
+      setBuildError(null);
       setProcessing(false);
       return;
     }
 
     setProcessing(true);
-    const workTimer = setTimeout(() => {
-      if (buildRun.current !== runId) return;
-      try {
-        const opts = terrainOpts(debCfg);
-        const r = buildTerrainFromHeights(src.norm, src.gw, src.gh, opts);
-        const bp = makeBuildingParts(src, opts);
-        if (buildRun.current !== runId) return;
+    setBuildProgress(0);
+    const opts = terrainOpts(debCfg);
+    let live = true;
+    const task = runGeometryTask<"terrain">(
+      {
+        kind: "terrain",
+        args: {
+          norm: src.norm,
+          gw: src.gw,
+          gh: src.gh,
+          opts,
+          buildings: buildingsJobArg(src),
+        },
+      },
+      (f) => {
+        if (live) setBuildProgress(f);
+      }
+    );
+    task.promise
+      .then(({ terrain: r, buildings: bp }) => {
+        if (!live) return;
         setResult(r);
         setBuildingParts(bp);
         setFitNonce((n) => n + 1);
-      } finally {
-        if (buildRun.current === runId) setProcessing(false);
-      }
-    }, 60);
+        setBuildError(null);
+      })
+      .catch((e) => {
+        if (!live || isCancelled(e)) return;
+        console.error(e);
+        setResult(null);
+        setBuildingParts([]);
+        setBuildError(
+          "Couldn’t build the terrain with these settings — try a lower resolution or a smaller relief."
+        );
+      })
+      .finally(() => {
+        if (live) setProcessing(false);
+      });
 
-    return () => clearTimeout(workTimer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debCfg, normFor, terrainOpts, makeBuildingParts]);
+    return () => {
+      live = false;
+      task.cancel();
+    };
+  }, [debCfg, normFor, terrainOpts, buildingsJobArg]);
 
   const previewParts = useMemo(
     () => [...(result?.parts ?? []), ...buildingParts],
@@ -435,30 +444,39 @@ export default function TerrainPage() {
       (debCfg.widthMm * realRelief);
   }, [debCfg.source, debCfg.reliefMm, debCfg.widthMm, raster]);
 
-  // Full-resolution model, built on demand for export (the preview is capped).
-  const buildFullParts = useCallback(() => {
+  // Full-resolution model, built in the worker on demand for export (the
+  // preview is capped at PREVIEW_MAX). Keeps the page responsive at 320 px.
+  const buildFullParts = useCallback(async (): Promise<JobPart[]> => {
     const src = normFor(debCfg.resolution);
     if (!src) return [];
     const opts = terrainOpts(debCfg);
-    const full = buildTerrainFromHeights(src.norm, src.gw, src.gh, opts);
-    const all = [...full.parts, ...makeBuildingParts(src, opts)];
-    return all
+    const { terrain: full, buildings: bParts } = await runGeometryTask<"terrain">(
+      {
+        kind: "terrain",
+        args: {
+          norm: src.norm,
+          gw: src.gw,
+          gh: src.gh,
+          opts,
+          buildings: buildingsJobArg(src),
+        },
+      }
+    ).promise;
+    return [...full.parts, ...bParts]
       .filter((p) => p.positions.length > 0)
-      .map((p) => ({
-        name: p.name,
-        color: p.color,
-        positions: p.positions,
-      }));
-  }, [normFor, terrainOpts, debCfg, makeBuildingParts]);
+      .map((p) => ({ name: p.name, color: p.color, positions: p.positions }));
+  }, [normFor, terrainOpts, debCfg, buildingsJobArg]);
 
   const download3MF = useCallback(async () => {
     if (busy || processing) return;
     setBusy("3mf");
     try {
-      await new Promise((r) => setTimeout(r, 30)); // let the button paint
-      const exportParts = buildFullParts();
+      const exportParts = await buildFullParts();
       if (exportParts.length === 0) return;
       saveBlob(await build3MF(exportParts), `${fileBase}.3mf`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the 3MF — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -468,23 +486,30 @@ export default function TerrainPage() {
     if (busy || processing) return;
     setBusy("stl");
     try {
-      await new Promise((r) => setTimeout(r, 30));
-      const exportParts = buildFullParts();
+      const exportParts = await buildFullParts();
       if (exportParts.length === 0) return;
       if (exportParts.length === 1) {
         saveBlob(new Blob([buildSTL(exportParts[0].positions)]), `${fileBase}.stl`);
       } else {
         saveBlob(await buildSTLZip(exportParts), `${fileBase}-stls.zip`);
       }
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the STL — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
   }, [busy, processing, buildFullParts, fileBase]);
 
-  // 2D relief preview (grayscale: low = dark, high = light).
+  // 2D relief preview: greyscale (low = dark, high = light) for a single
+  // colour; tinted with the band colours for multi-colour so the colour regions
+  // are visible from above. A little shading inside each band keeps the relief
+  // readable (uniform per band when the relief is stepped into flat plateaus).
   const preview2d = useMemo(() => {
     if (typeof document === "undefined" || !result) return null;
     const { gw, gh, norm } = result;
+    const bands = Math.max(1, Math.floor(debCfg.bands));
+    const stepped = debCfg.stepped && bands > 1;
     const scale = Math.min(1, 480 / gw);
     const w = Math.max(1, Math.round(gw * scale));
     const h = Math.max(1, Math.round(gh * scale));
@@ -498,17 +523,27 @@ export default function TerrainPage() {
       for (let x = 0; x < w; x++) {
         const sx = Math.min(gw - 1, Math.floor(x / scale));
         const sy = Math.min(gh - 1, Math.floor(y / scale));
-        const v = Math.round(40 + Math.max(0, Math.min(1, norm[sy * gw + sx])) * 215);
+        const nv = Math.max(0, Math.min(1, norm[sy * gw + sx]));
         const o = (y * w + x) * 4;
-        img.data[o] = v;
-        img.data[o + 1] = v;
-        img.data[o + 2] = v;
+        if (bands <= 1) {
+          const v = Math.round(40 + nv * 215);
+          img.data[o] = v;
+          img.data[o + 1] = v;
+          img.data[o + 2] = v;
+        } else {
+          const level = Math.min(bands - 1, Math.floor(nv * bands));
+          const c = debCfg.bandColors[level] ?? debCfg.color;
+          const k = stepped ? 1 : 0.85 + 0.2 * (nv * bands - level);
+          img.data[o] = Math.min(255, Math.round(c[0] * k));
+          img.data[o + 1] = Math.min(255, Math.round(c[1] * k));
+          img.data[o + 2] = Math.min(255, Math.round(c[2] * k));
+        }
         img.data[o + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
     return canvas.toDataURL();
-  }, [result]);
+  }, [result, debCfg.bands, debCfg.bandColors, debCfg.stepped, debCfg.color]);
 
 
   return (
@@ -553,12 +588,11 @@ export default function TerrainPage() {
                       heightM: cfg.mapHeightM,
                     }}
                     onCenterChange={setMapCenter}
-                    flyTo={flyTo}
-                    flyNonce={flyNonce}
                   />
                   <p className="mt-2 text-xs leading-relaxed text-zinc-500">
-                    {locStatus ??
-                      "Search a place or click the map to move the selection box. Adjust its size with the sliders below."}
+                    Search a place, use the ◎ button to centre on your location
+                    (your browser asks first), or click the map to move the
+                    selection box. Adjust its size with the sliders below.
                   </p>
                   {cfg.buildings && (
                     <p
@@ -580,6 +614,7 @@ export default function TerrainPage() {
                   <Dropzone
                     onFile={onFile}
                     fileName={image ? imageName : null}
+                    error={uploadError}
                   />
                   <button
                     type="button"
@@ -596,12 +631,33 @@ export default function TerrainPage() {
                 </p>
               )}
               {cfg.source === "map" && raster && (
-                <p className="mt-2 text-xs leading-relaxed text-zinc-500">
-                  Zoom {raster.zoom} · {raster.tileCount} tile(s) ·{" "}
-                  {(raster.groundWidthM / 1000).toFixed(2)} ×{" "}
-                  {(raster.groundHeightM / 1000).toFixed(2)} km · elevation{" "}
-                  {raster.minM.toFixed(0)}–{raster.maxM.toFixed(0)} m
-                </p>
+                <>
+                  <p className="mt-2 text-xs leading-relaxed text-zinc-500">
+                    Zoom {raster.zoom} · {raster.tileCount} tile(s) ·{" "}
+                    {(raster.groundWidthM / 1000).toFixed(2)} ×{" "}
+                    {(raster.groundHeightM / 1000).toFixed(2)} km · elevation{" "}
+                    {raster.minM.toFixed(0)}–{raster.maxM.toFixed(0)} m
+                  </p>
+                  {raster.failedTiles > 0 && (
+                    <p
+                      role="alert"
+                      className="mt-1 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs leading-relaxed text-amber-300/90"
+                    >
+                      {raster.failedTiles} of {raster.tileCount} elevation tile
+                      {raster.tileCount === 1 ? "" : "s"} couldn’t be downloaded
+                      — the tile uses the data that did arrive. Try again in a
+                      moment for the full selection.
+                    </p>
+                  )}
+                  {raster.sources.length > 0 && (
+                    <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
+                      Elevation imagery: {raster.sources.slice(0, 4).join(", ")}
+                      {raster.sources.length > 4
+                        ? ` + ${raster.sources.length - 4} more`
+                        : ""}
+                    </p>
+                  )}
+                </>
               )}
             </Card>
 
@@ -753,15 +809,21 @@ export default function TerrainPage() {
               </>
             ) : (
               <div className="flex h-96 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 px-6 text-center text-sm text-zinc-500">
-                {cfg.source === "map"
-                  ? rasterBusy
+                {buildError ? (
+                  <span role="alert" className="text-amber-300">
+                    {buildError}
+                  </span>
+                ) : cfg.source === "map" ? (
+                  rasterBusy
                     ? "Loading elevation tiles…"
                     : rasterError
                       ? "Couldn't load elevation tiles."
                       : "Pick an area on the map to build terrain."
-                  : image
-                    ? "Building terrain…"
-                    : "Upload a heightmap image (PNG / JPG / WebP)."}
+                ) : image ? (
+                  `Building terrain…${buildProgress > 0 ? ` ${Math.round(buildProgress * 100)}%` : ""}`
+                ) : (
+                  "Upload a heightmap image (PNG / JPG / WebP)."
+                )}
               </div>
             )}
           </section>

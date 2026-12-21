@@ -294,7 +294,7 @@ export function autoPalette(pixels: RGB[], count = 4): RGB[] {
       best = centers;
     }
   }
-  let result = best ?? candidates[0] ?? [];
+  const result = best ?? candidates[0] ?? [];
   if (result.length < count) {
     // If fewer distinct colors than requested were found, pad with fallback colors
     const fallback = fallbackPalette(count);

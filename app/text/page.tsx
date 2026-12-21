@@ -20,6 +20,13 @@ import { build3MF, buildSTLZip } from "@/lib/exporters";
 import { rgbToHex } from "@/lib/quantize";
 import { buildTextSign, type TextSignResult } from "@/lib/textSign";
 import { saveBlob } from "@/lib/download";
+import {
+  DEFAULT_TEXT_CFG as DEFAULT_CFG,
+  normalizeTextCfg,
+  normalizeTextLine,
+} from "@/lib/toolSettings";
+import { emitToast } from "@/lib/toast";
+import { loadUploadedFont } from "@/lib/loadFont";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
@@ -35,28 +42,18 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return v;
 }
 
-const DEFAULT_CFG: TextControlValues = {
-  fontIdx: 4,
-  customFamily: null,
-  bold: false,
-  italic: false,
-  firstLetterScale: 1,
-  lineHeight: 1.15,
-  widthMm: 120,
-  outlineMm: 2.5,
-  insetMm: 0.9,
-  baseHeightMm: 3,
-  topHeightMm: 1.2,
-  bg: [139, 92, 246],
-  fg: [245, 245, 245],
-};
-
 export default function TextPage() {
-  const [text, setText] = useStoredState("text.value", "Hello", "textline");
+  const [text, setText] = useStoredState(
+    "text.value",
+    "Hello",
+    "textline",
+    normalizeTextLine
+  );
   const [cfg, setCfg, resetCfg] = useStoredState<TextControlValues>(
     "text.cfg",
     DEFAULT_CFG,
-    "text"
+    "text",
+    normalizeTextCfg
   );
   const [fontLoading, setFontLoading] = useState(false);
   const [fitNonce, setFitNonce] = useState(0);
@@ -66,7 +63,10 @@ export default function TextPage() {
   const [showLoading, setShowLoading] = useState(false);
   const [buildError, setBuildError] = useState<string | null>(null);
 
-  const patch = useCallback((p: Partial<TextControlValues>) => setCfg((c) => ({ ...c, ...p })), []);
+  const patch = useCallback(
+    (p: Partial<TextControlValues>) => setCfg((c) => ({ ...c, ...p })),
+    [setCfg]
+  );
 
   const getShareUrl = useCallback(() => {
     const url = new URL(window.location.href);
@@ -134,7 +134,7 @@ export default function TextPage() {
       clearTimeout(t);
       clearTimeout(id);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [debText, debCfg, fontReady, fontLoading, effFamily]);
 
   useEffect(() => {
@@ -145,29 +145,26 @@ export default function TextPage() {
     if (showLoading && !processing) setShowLoading(false);
   }, [processing, showLoading]);
 
-  const onUploadFont = useCallback((file: File) => {
-    const name = file.name.replace(/\.[^.]+$/, "") || "CustomFont";
-    setFontLoading(true);
-    (async () => {
-      try {
-        const buf = await file.arrayBuffer();
-        const face = new FontFace(name, buf);
-        const loaded = await face.load();
-        document.fonts.add(loaded);
-        setCfg((c) => ({
-          ...c,
-          customFamily: name,
-          fontIdx: TEXT_FONTS.findIndex((f) => f.family === "__custom__"),
-        }));
-        setFitNonce((n) => n + 1);
-      } catch (e) {
-        console.error(e);
-        alert("Could not load that font file.");
-      } finally {
-        setFontLoading(false);
-      }
-    })();
-  }, []);
+  const onUploadFont = useCallback(
+    (file: File) => {
+      setFontLoading(true);
+      void (async () => {
+        try {
+          const name = await loadUploadedFont(file);
+          if (!name) return;
+          setCfg((c) => ({
+            ...c,
+            customFamily: name,
+            fontIdx: TEXT_FONTS.findIndex((f) => f.family === "__custom__"),
+          }));
+          setFitNonce((n) => n + 1);
+        } finally {
+          setFontLoading(false);
+        }
+      })();
+    },
+    [setCfg]
+  );
 
   const parts = useMemo(
     () =>
@@ -193,6 +190,9 @@ export default function TextPage() {
     try {
       const blob = await build3MF(parts);
       saveBlob(blob, `${fileBase}-text-2color.3mf`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the 3MF — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -204,6 +204,9 @@ export default function TextPage() {
     try {
       const blob = await buildSTLZip(parts);
       saveBlob(blob, `${fileBase}-text-2color-stl.zip`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the STL — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }

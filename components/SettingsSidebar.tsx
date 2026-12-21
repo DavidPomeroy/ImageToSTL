@@ -1,33 +1,37 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useFocusTrap } from "./useFocusTrap";
 
 /**
  * Responsive wrapper for a tool's settings rail.
  *
  * - lg and up: the same sticky, independently scrolling column as before.
  * - below lg: collapsed into a "Settings" bar above the preview. Tapping it
- *   opens the settings as a bottom sheet (body scroll locked, Escape or the
- *   backdrop closes), so on phones the preview sits right under the bar.
+ *   opens the settings as a bottom sheet (body scroll locked, focus trapped
+ *   inside the sheet, Escape or the backdrop closes), so on phones the preview
+ *   sits right under the bar.
  */
 export default function SettingsSidebar({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
   const doneRef = useRef<HTMLButtonElement>(null);
 
+  // Trap focus in the bottom sheet while it is open: focus moves to "Done",
+  // Tab wraps inside the sheet, Escape closes, and focus returns to the
+  // Settings button on close.
+  useFocusTrap(sheetRef, open, {
+    onEscape: () => setOpen(false),
+    focusOnOpen: () => doneRef.current,
+  });
+
+  // Lock background scrolling while the sheet is open.
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("keydown", onKey);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    doneRef.current?.focus();
     return () => {
-      document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
-      triggerRef.current?.focus();
     };
   }, [open]);
 
@@ -35,7 +39,6 @@ export default function SettingsSidebar({ children }: { children: ReactNode }) {
     <div className="lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
       {/* Mobile: compact bar that opens the settings sheet */}
       <button
-        ref={triggerRef}
         type="button"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
@@ -71,12 +74,14 @@ export default function SettingsSidebar({ children }: { children: ReactNode }) {
       )}
 
       <div
+        ref={sheetRef}
+        tabIndex={-1}
         role={open ? "dialog" : undefined}
         aria-modal={open ? true : undefined}
         aria-label={open ? "Settings" : undefined}
         className={
           open
-            ? "fixed inset-x-0 bottom-0 z-50 max-h-[88vh] overflow-y-auto rounded-t-2xl border-t border-zinc-700 bg-zinc-950 p-4 shadow-2xl lg:static lg:z-auto lg:max-h-none lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none"
+            ? "fixed inset-x-0 bottom-0 z-50 max-h-[88vh] overflow-y-auto rounded-t-2xl border-t border-zinc-700 bg-zinc-950 p-4 shadow-2xl focus:outline-none lg:static lg:z-auto lg:max-h-none lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none"
             : "hidden lg:block"
         }
       >

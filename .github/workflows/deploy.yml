@@ -30,8 +30,25 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck and test
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck and core tests
         run: npm run typecheck && npm test
+
+      - name: Unit and component tests
+        run: npm run test:unit
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      # The smoke tests build the site at the root themselves; the Pages build
+      # below then replaces out/ with the basePath build that gets deployed.
+      - name: End-to-end smoke tests
+        run: npm run test:e2e
 
       - name: Build static site
         env:

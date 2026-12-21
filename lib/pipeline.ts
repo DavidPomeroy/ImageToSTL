@@ -187,17 +187,27 @@ export function computeBands(
   return bands;
 }
 
-/** Draw an uploaded image onto a small canvas and read back the pixels. */
+/**
+ * Draw an uploaded image onto a canvas and read back the pixels.
+ *
+ * Raster images are only ever downscaled (never enlarged past their own
+ * pixels). A vector source (SVG) passes its declared size as `intrinsic`:
+ * it is then rendered *at* the requested resolution — even when that is larger
+ * than the declared size — so the print gets crisp vector edges.
+ */
 export function downscaleImageData(
   img: HTMLImageElement,
-  maxDim: number
+  maxDim: number,
+  intrinsic?: { width: number; height: number }
 ): ImageData {
-  const scale = Math.min(
-    1,
-    maxDim / Math.max(img.naturalWidth, img.naturalHeight)
-  );
-  const w = Math.max(1, Math.round(img.naturalWidth * scale));
-  const h = Math.max(1, Math.round(img.naturalHeight * scale));
+  const srcW = intrinsic?.width ?? img.naturalWidth;
+  const srcH = intrinsic?.height ?? img.naturalHeight;
+  const longest = Math.max(srcW, srcH, 1);
+  const scale = intrinsic
+    ? maxDim / longest
+    : Math.min(1, maxDim / longest);
+  const w = Math.max(1, Math.round(srcW * scale));
+  const h = Math.max(1, Math.round(srcH * scale));
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -332,7 +342,12 @@ export function processImageData(
   smooth = false,
   shapeOpts?: { shape?: ShapeParams; borderMm?: number },
   curveDeg = 0,
-  mosaicOpts?: { topMm?: number; baseColor?: RGB }
+  mosaicOpts?: { topMm?: number; baseColor?: RGB },
+  /**
+   * Optional build-progress callback (0..1). Used by the Web Worker pipeline
+   * to drive a progress indicator while the meshes are built.
+   */
+  onProgress?: (fraction: number) => void
 ): ProcessedImage {
   const gw = imageData.width;
   const gh = imageData.height;
@@ -641,6 +656,7 @@ export function processImageData(
           sup1
         ),
       });
+      onProgress?.(0.08 + (0.82 * (k + 1)) / partDefs.length);
     });
 
     if (curveDeg > 0.01) {
@@ -710,6 +726,7 @@ export function processImageData(
       z1: maxMm,
       positions: buildMesh(z0s, heights, smooth, ringSpec),
     };
+    onProgress?.(0.85);
     if (curveDeg > 0.01) {
       const minZ = bendPositions(mesh.positions, widthMm, curveDeg);
       // Re-seat the standing plate: its bottom edge is the z = 0 contact face.
@@ -864,6 +881,7 @@ export function processImageData(
   }
 
   fixPinches();
+  onProgress?.(0.05);
 
   // Mosaic layer split, computed up front so the preview grid knows whether a
   // base slab exists. The skin thickness snaps to whole print layers and the
@@ -952,7 +970,7 @@ export function processImageData(
           count++;
         }
       }
-      return {
+      const mesh: ColorMeshData = {
         color,
         name: `Color ${i + 1} (${rgbToHex(color)}) z ${fmtZ(
           bands[i].z0
@@ -968,6 +986,8 @@ export function processImageData(
           othersSolidFor(i)
         ),
       };
+      onProgress?.(0.08 + (0.82 * (i + 1)) / palette.length);
+      return mesh;
     });
   } else {
     // ---- mosaic: solid base slab (its own filament) + thin per-color skin.
@@ -1041,7 +1061,7 @@ export function processImageData(
           count++;
         }
       }
-      return {
+      const mesh: ColorMeshData = {
         color,
         name: `Color ${i + 1} (${rgbToHex(color)}) z ${fmtZ(
           baseTop
@@ -1057,6 +1077,8 @@ export function processImageData(
           skinOthersSolid()
         ),
       };
+      onProgress?.(0.08 + (0.82 * (i + 1)) / palette.length);
+      return mesh;
     });
     // Base slab: every filled pixel, one solid part in the base color,
     // including the full-height border ring. Skipped entirely when the skin

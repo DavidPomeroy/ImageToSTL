@@ -16,7 +16,7 @@ export function Spinner({ label }: { label?: string }) {
 
 export function SpinnerIcon({ className = "h-5 w-5" }: { className?: string }) {
   return (
-    <svg className={`animate-spin ${className}`} viewBox="0 0 24 24" fill="none" aria-hidden>
+    <svg className={`animate-spin motion-reduce:animate-none ${className}`} viewBox="0 0 24 24" fill="none" aria-hidden>
       <circle
         className="opacity-25"
         cx="12"

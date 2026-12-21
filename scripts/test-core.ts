@@ -99,7 +99,50 @@ import {
   gramsForVolume,
 } from "../lib/printMetrics";
 import { DEFAULT_PROFILE, normalizeProfile } from "../lib/printProfile";
-import { decodeState, encodeState, shareUrl, syncUrlState } from "../lib/urlState";
+import {
+  decodeState,
+  encodeState,
+  MAX_STATE_CHARS,
+  shareUrl,
+  syncUrlState,
+} from "../lib/urlState";
+import {
+  bool,
+  boolList,
+  int,
+  nullableStr,
+  normalizeSettings,
+  num,
+  oneOf,
+  oneOfList,
+  rgb,
+  rgbList,
+  str,
+} from "../lib/stateSchema";
+import {
+  DEFAULT_BADGE_CFG,
+  DEFAULT_BOX_CFG,
+  DEFAULT_COASTER_CFG,
+  DEFAULT_DRAWERS_CFG,
+  DEFAULT_FRAME_CFG,
+  DEFAULT_IMAGE_SETTINGS,
+  DEFAULT_LABEL_SETTINGS,
+  DEFAULT_TERRAIN_CFG,
+  DEFAULT_TEXT_CFG,
+  MAX_LABEL_ENTRIES,
+  MAX_TEXT_CHARS,
+  normalizeBadgeCfg,
+  normalizeBoxCfg,
+  normalizeCoasterCfg,
+  normalizeDrawersCfg,
+  normalizeFrameCfg,
+  normalizeImageSettings,
+  normalizeLabelEntries,
+  normalizeLabelSettings,
+  normalizeTerrainCfg,
+  normalizeTextCfg,
+  normalizeTextLine,
+} from "../lib/toolSettings";
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -1905,7 +1948,60 @@ let trBandBad = 0;
 for (const p of terrainBanded.parts) trBandBad += countNonManifoldEdges(p.positions);
 check(
   terrainBanded.parts.length === 3 && trBandBad === 0,
-  `colour bands nest into 3 manifold parts (${terrainBanded.parts.length}, ${trBandBad} bad)`
+  `colour bands split into 3 manifold parts (${terrainBanded.parts.length}, ${trBandBad} bad)`
+);
+// Colour strata keep the relief: the band parts tile the single-colour solid
+// (same volume to within the 1 µm band-plane snap, same crest height) instead
+// of flattening into plateaus.
+const trBandVol = terrainBanded.parts.reduce(
+  (s, p) => s + signedVolume(p.positions),
+  0
+);
+check(
+  Math.abs(trBandVol - signedVolume(terrainSingle.parts[0].positions)) < 1e-3,
+  `colour bands tile the single-colour solid (${trBandVol.toFixed(2)} mm3)`
+);
+check(
+  Math.abs(terrainBanded.bboxMm.z - terrainSingle.bboxMm.z) < 1e-6,
+  `colour bands keep the full crest height (${terrainBanded.bboxMm.z})`
+);
+const trBandZ = new Set<number>();
+for (const p of terrainBanded.parts) {
+  for (let i = 2; i < p.positions.length; i += 3) {
+    trBandZ.add(Math.round(p.positions[i] * 1000));
+  }
+}
+check(
+  trBandZ.size >= trGw,
+  `colour bands keep the per-cell relief detail (${trBandZ.size} distinct z)`
+);
+
+// The original terraced look stays available behind the opt-in toggle.
+const terrainStepped = buildTerrainFromHeights(trNorm, trGw, trGh, {
+  ...trOpts,
+  bands: 3,
+  stepped: true,
+  bandColors: [
+    [0, 0, 255],
+    [0, 255, 0],
+    [255, 0, 0],
+  ] as RGB[],
+});
+let trSteppedBad = 0;
+for (const p of terrainStepped.parts) {
+  trSteppedBad += countNonManifoldEdges(p.positions);
+}
+const trSteppedZ = new Set<number>();
+for (const p of terrainStepped.parts) {
+  for (let i = 2; i < p.positions.length; i += 3) {
+    trSteppedZ.add(Math.round(p.positions[i] * 1000));
+  }
+}
+check(
+  terrainStepped.parts.length === 3 &&
+    trSteppedBad === 0 &&
+    trSteppedZ.size === 4,
+  `stepped plateaus stay opt-in (${terrainStepped.parts.length} parts, ${trSteppedZ.size} z levels, ${trSteppedBad} bad)`
 );
 
 const terrainFramed = buildTerrainFromHeights(trNorm, trGw, trGh, {
@@ -1928,6 +2024,36 @@ check(
 check(
   Math.abs(terrainFramed.bboxMm.x - (80 + 2 * trFwCells * (80 / trGw))) < 1e-6,
   `base plate widens the footprint (${terrainFramed.bboxMm.x})`
+);
+
+// Colour bands with a base plate: the bands sit on the plate (zBase = baseMm)
+// and still tile the framed single-colour relief volume.
+const terrainBandedFramed = buildTerrainFromHeights(trNorm, trGw, trGh, {
+  ...trOpts,
+  bands: 3,
+  bandColors: [
+    [0, 0, 255],
+    [0, 255, 0],
+    [255, 0, 0],
+  ] as RGB[],
+  frame: { widthMm: 4, color: [60, 60, 60] as RGB },
+});
+let trBandedFramedBad = 0;
+for (const p of terrainBandedFramed.parts) {
+  trBandedFramedBad += countNonManifoldEdges(p.positions);
+}
+const trBandedFramedReliefVol = terrainBandedFramed.parts
+  .slice(0, 3)
+  .reduce((s, p) => s + signedVolume(p.positions), 0);
+check(
+  terrainBandedFramed.parts.length === 4 && trBandedFramedBad === 0,
+  `colour bands + base plate: ${terrainBandedFramed.parts.length} manifold parts (${trBandedFramedBad} bad)`
+);
+check(
+  Math.abs(
+    trBandedFramedReliefVol - signedVolume(terrainFramed.parts[0].positions)
+  ) < 1e-3,
+  `framed colour bands tile the framed relief (${trBandedFramedReliefVol.toFixed(2)} mm3)`
 );
 
 // many distinct z values per cell: stresses the windowed cut iteration in
@@ -4170,6 +4296,277 @@ console.log("print checks / metrics / profile:");
     );
   }
 
+  // ---- Settings validation (lib/stateSchema.ts) ----
+  {
+    check(num(10, 20)(5, 15) === 10, "num clamps below the minimum");
+    check(num(10, 20)(25, 15) === 20, "num clamps above the maximum");
+    check(num(10, 20)("12.5", 15) === 12.5, "num accepts a numeric string");
+    check(num(10, 20)(NaN, 15) === 15, "num falls back on NaN");
+    check(num(10, 20)(Infinity, 15) === 15, "num falls back on Infinity");
+    check(num(10, 20)(undefined, 15) === 15, "num falls back on undefined");
+    check(int(1, 4)(2.6, 1) === 3, "int rounds");
+    check(int(1, 4)(9, 1) === 4, "int clamps and rounds");
+    check(
+      bool(true, false) === true && bool("yes", false) === false,
+      "bool only accepts booleans"
+    );
+    check(str(3)("abcdef", "") === "abc", "str truncates");
+    check(str(3)(42, "d") === "d", "str falls back on non-strings");
+    check(nullableStr(2)(null, "x") === null, "nullableStr accepts null");
+    check(nullableStr(2)("abcd", null) === "ab", "nullableStr truncates");
+    check(
+      oneOf(["a", "b"] as const)("b", "a") === "b",
+      "oneOf accepts a listed value"
+    );
+    check(
+      oneOf(["a", "b"] as const)("z", "a") === "a",
+      "oneOf rejects an unknown value"
+    );
+    const faces = oneOfList(["front", "back"] as const, 2);
+    check(
+      JSON.stringify(faces(["back", "back", "x", "front", "front"], [])) ===
+        JSON.stringify(["back", "front"]),
+      "oneOfList drops invalid/duplicate entries and caps the length"
+    );
+    check(
+      JSON.stringify(boolList(3)([true, "x", true, true], [])) ===
+        JSON.stringify([true, false, true]),
+      "boolList coerces per index and caps the length"
+    );
+    check(
+      JSON.stringify(rgb()([300, -5, 12.6], [0, 0, 0])) === "[255,0,13]",
+      "rgb clamps and rounds"
+    );
+    check(
+      JSON.stringify(rgb()("red", [1, 2, 3])) === "[1,2,3]",
+      "rgb falls back on invalid input"
+    );
+    check(
+      JSON.stringify(rgbList(2)([[1, 2, 3], "bad", [4, 5, 6], [7, 8, 9]], [])) ===
+        "[[1,2,3],[4,5,6]]",
+      "rgbList drops invalid entries and caps the length"
+    );
+
+    const schema = { a: num(0, 1), b: oneOf(["x", "y"] as const) };
+    const defaults = { a: 0.5, b: "x" as "x" | "y" };
+    const fixed = normalizeSettings({ a: 9, b: "q", extra: 1 }, defaults, schema);
+    check(
+      fixed.a === 1 && fixed.b === "x",
+      "normalizeSettings clamps and replaces invalid fields"
+    );
+    check(!("extra" in fixed), "normalizeSettings drops unknown keys");
+    const fromNull = normalizeSettings(null, defaults, schema);
+    check(
+      fromNull.a === 0.5 && fromNull.b === "x",
+      "normalizeSettings falls back on non-object input"
+    );
+    const fromArray = normalizeSettings([1, 2], defaults, schema);
+    check(
+      fromArray.a === 0.5 && fromArray.b === "x",
+      "normalizeSettings ignores array input"
+    );
+  }
+
+  // ---- Tool settings normalizers (lib/toolSettings.ts) ----
+  {
+    // Shared link with an unknown shape type: used to throw inside the build.
+    const badShape = normalizeImageSettings({
+      shapeType: "bogus",
+      resolution: 999999,
+      widthMm: -5,
+    });
+    check(
+      badShape.shapeType === "rectangle",
+      "image: unknown shapeType falls back to rectangle"
+    );
+    check(
+      badShape.resolution === 512,
+      "image: resolution is clamped to the slider maximum"
+    );
+    check(
+      badShape.widthMm === 40,
+      "image: width is clamped to the slider minimum"
+    );
+    check(
+      normalizeImageSettings({ shapeType: "heart" }).shapeType === "heart",
+      "image: a valid shapeType is kept"
+    );
+    check(
+      normalizeImageSettings({ depthMm: 3, mosaicTopMm: 9 }).mosaicTopMm === 3,
+      "image: the mosaic skin never exceeds the plate thickness"
+    );
+    const layers = normalizeImageSettings({
+      whiteMinLayers: 6,
+      whiteMaxLayers: 4,
+    });
+    check(
+      layers.whiteMaxLayers === 6,
+      "image: the white-layer range never inverts"
+    );
+    check(
+      JSON.stringify(normalizeImageSettings(null)) ===
+        JSON.stringify(DEFAULT_IMAGE_SETTINGS),
+      "image: null settings give the defaults"
+    );
+    check(
+      normalizeImageSettings({ curveDeg: 720 }).curveDeg === 360 &&
+        normalizeImageSettings({ mode: "bogus" }).mode === "mosaic",
+      "image: curve and mode are clamped/validated"
+    );
+
+    // Shared link with resolution=100000: used to allocate a huge export grid.
+    check(
+      normalizeTerrainCfg(
+        { resolution: 100000 },
+        DEFAULT_TERRAIN_CFG
+      ).resolution === 320,
+      "terrain: resolution is capped at 320 px"
+    );
+    check(
+      normalizeTerrainCfg({ bands: 99 }, DEFAULT_TERRAIN_CFG).bands === 6,
+      "terrain: colour bands are capped at 6"
+    );
+    const bands = normalizeTerrainCfg(
+      { bandColors: "nope" },
+      DEFAULT_TERRAIN_CFG
+    ).bandColors;
+    check(
+      bands.length === DEFAULT_TERRAIN_CFG.bandColors.length &&
+        JSON.stringify(bands[0]) === JSON.stringify(DEFAULT_TERRAIN_CFG.bandColors[0]),
+      "terrain: invalid band colours fall back to the default list"
+    );
+    check(
+      normalizeTerrainCfg({ source: "wat" }, DEFAULT_TERRAIN_CFG).source ===
+        DEFAULT_TERRAIN_CFG.source,
+      "terrain: unknown source falls back"
+    );
+  }
+
+  // ---- Remaining tool normalizers + URL state versioning ----
+  {
+    const badge = normalizeBadgeCfg(
+      { shape: "nope", widthMm: 9999 },
+      DEFAULT_BADGE_CFG
+    );
+    check(
+      badge.shape === DEFAULT_BADGE_CFG.shape && badge.widthMm === 120,
+      "badge: shape and width are validated"
+    );
+    const box = normalizeBoxCfg(
+      { shapeType: "bogus", lid: "nope" },
+      DEFAULT_BOX_CFG
+    );
+    check(
+      box.shapeType === DEFAULT_BOX_CFG.shapeType &&
+        box.lid === DEFAULT_BOX_CFG.lid,
+      "box: shapeType and lid are validated"
+    );
+    check(
+      normalizeFrameCfg({ shapeType: "shamrock" }, DEFAULT_FRAME_CFG)
+        .shapeType === DEFAULT_FRAME_CFG.shapeType,
+      "frame: a shape the frame cannot build falls back to rectangle"
+    );
+    const drawers = normalizeDrawersCfg(
+      {
+        decorFaces: ["front", "nope", "front"],
+        drawerCount: 99,
+        decorBackground: [10, 20, 30],
+      },
+      DEFAULT_DRAWERS_CFG
+    );
+    check(
+      JSON.stringify(drawers.decorFaces) === '["front"]' &&
+        drawers.drawerCount === 8 &&
+        JSON.stringify(drawers.decorBackground) === "[10,20,30]",
+      "drawers: faces, count and decor background are validated"
+    );
+    check(
+      normalizeCoasterCfg({ shape: "sphere" }, DEFAULT_COASTER_CFG).shape ===
+        DEFAULT_COASTER_CFG.shape,
+      "coaster: unknown shape falls back"
+    );
+    const text = normalizeTextCfg(
+      { fontIdx: 999, widthMm: 1 },
+      DEFAULT_TEXT_CFG
+    );
+    check(
+      text.fontIdx === 7 && text.widthMm === 40,
+      "text: font index and width are clamped"
+    );
+    check(
+      normalizeTextLine(42, "Hello") === "Hello",
+      "text line: non-string falls back"
+    );
+    check(
+      normalizeTextLine("x".repeat(900), "").length === MAX_TEXT_CHARS,
+      "text line: length is capped"
+    );
+
+    const entry = {
+      id: 1,
+      textTop: "Top",
+      textBottom: "Bottom",
+      textTop2: "",
+      textBottom2: "",
+      fontIdx: 6,
+      bold: false,
+      italic: false,
+      textScale: 1.2,
+      singleFontSize: true,
+      align: "center" as const,
+      align2: "center" as const,
+    };
+    const many = normalizeLabelEntries(
+      Array.from({ length: MAX_LABEL_ENTRIES + 40 }, (_, i) => ({
+        ...entry,
+        id: 5,
+        textTop: "L" + i,
+      })),
+      [entry]
+    );
+    check(
+      many.length === MAX_LABEL_ENTRIES,
+      "labels: the list is capped"
+    );
+    check(
+      many.every((e, i) => e.id === i + 1),
+      "labels: ids are renumbered uniquely"
+    );
+    const mixed = normalizeLabelEntries(
+      [null, 3, "x", { textTop: "ok", align: "diagonal" }],
+      [entry]
+    );
+    check(
+      mixed.length === 1 &&
+        mixed[0].textTop === "ok" &&
+        mixed[0].align === "center" &&
+        mixed[0].id === 1,
+      "labels: invalid entries are dropped and bad fields fall back"
+    );
+    check(
+      JSON.stringify(normalizeLabelEntries("nope", [entry])) ===
+        JSON.stringify([entry]),
+      "labels: non-array input yields the fallback list"
+    );
+
+    // Every tool's defaults must already satisfy its own schema: normalising
+    // them is a no-op (catches a default moved outside its slider range).
+    const stable: [string, string, string][] = [
+      ["image", JSON.stringify(normalizeImageSettings(DEFAULT_IMAGE_SETTINGS)), JSON.stringify(DEFAULT_IMAGE_SETTINGS)],
+      ["badge", JSON.stringify(normalizeBadgeCfg({}, DEFAULT_BADGE_CFG)), JSON.stringify(DEFAULT_BADGE_CFG)],
+      ["box", JSON.stringify(normalizeBoxCfg({}, DEFAULT_BOX_CFG)), JSON.stringify(DEFAULT_BOX_CFG)],
+      ["frame", JSON.stringify(normalizeFrameCfg({}, DEFAULT_FRAME_CFG)), JSON.stringify(DEFAULT_FRAME_CFG)],
+      ["drawers", JSON.stringify(normalizeDrawersCfg({}, DEFAULT_DRAWERS_CFG)), JSON.stringify(DEFAULT_DRAWERS_CFG)],
+      ["coaster", JSON.stringify(normalizeCoasterCfg({}, DEFAULT_COASTER_CFG)), JSON.stringify(DEFAULT_COASTER_CFG)],
+      ["text", JSON.stringify(normalizeTextCfg({}, DEFAULT_TEXT_CFG)), JSON.stringify(DEFAULT_TEXT_CFG)],
+      ["terrain", JSON.stringify(normalizeTerrainCfg({}, DEFAULT_TERRAIN_CFG)), JSON.stringify(DEFAULT_TERRAIN_CFG)],
+      ["label", JSON.stringify(normalizeLabelSettings({}, DEFAULT_LABEL_SETTINGS)), JSON.stringify(DEFAULT_LABEL_SETTINGS)],
+    ];
+    for (const [name, got, want] of stable) {
+      check(got === want, `${name}: defaults pass their own schema unchanged`);
+    }
+  }
+
   // ---- Shareable URL settings (lib/urlState.ts) ----
   {
     const loc = { search: "", href: "https://example.com/app/box/?x=1#frag" };
@@ -4215,6 +4612,27 @@ console.log("print checks / metrics / profile:");
       loc.search === "?x=1",
       "syncUrlState(…, false) removes only the settings parameter"
     );
+
+    // Versioned envelope: encodeState wraps the payload; older bare payloads
+    // still decode; oversized / malformed parameters are ignored.
+    loc.search = "?box=" + enc;
+    const envelope = JSON.parse(
+      Buffer.from(enc, "base64url").toString("utf8")
+    ) as { v: number; d: unknown };
+    check(
+      envelope.v === 1 && !!envelope.d,
+      "URL state is wrapped in a versioned envelope"
+    );
+    const legacy = Buffer.from(JSON.stringify({ a: 7 })).toString("base64url");
+    loc.search = "?box=" + legacy;
+    check(
+      decodeState<{ a: number }>("box")?.a === 7,
+      "URL state without an envelope (older links) still decodes"
+    );
+    loc.search = "?box=" + "A".repeat(MAX_STATE_CHARS + 1);
+    check(decodeState("box") === null, "oversized URL state is ignored");
+    loc.search = "?box=" + "!!!not-base64!!!";
+    check(decodeState("box") === null, "malformed URL state decodes to null");
   }
 
   console.log(failures === 0 ? "\nALL TESTS PASSED" : `\n${failures} TEST(S) FAILED`);

@@ -225,32 +225,6 @@ function pushRing(
 }
 
 /**
- * Like `pushRing`, but for a plane of constant Z (the tray's top rim): the 2D
- * coordinates are (x, y) and the polygon is placed at height `z`.
- */
-function pushRingZ(
-  out: number[],
-  outer: [number, number][],
-  hole: [number, number][],
-  z: number,
-  dir: V3
-): void {
-  const flat: number[] = [];
-  for (const p of outer) flat.push(p[0], p[1]);
-  const holeStart = flat.length / 2;
-  for (const p of hole) flat.push(p[0], p[1]);
-  const tris = earcut(flat, [holeStart], 2);
-  for (let i = 0; i < tris.length; i += 3) {
-    const t: V3[] = [];
-    for (let k = 0; k < 3; k++) {
-      const j = tris[i + k] * 2;
-      t.push([flat[j], flat[j + 1], z]);
-    }
-    pushFace(out, t, dir);
-  }
-}
-
-/**
  * Append a polygon oriented so its normal points along `dir` (its outward
  * direction). Used where the solid's centroid is not on the material side of
  * the face — cavity / pocket walls, and the drawer tray's inner faces.
@@ -1198,7 +1172,11 @@ function insideOct(x: number, y: number, W: number, D: number, c: number): boole
  * with matching chamfers (pure). Returns the parts, a 2D footprint preview and
  * a top height query.
  */
-export function buildDrawers(input: DrawersInput): DrawersResult {
+export function buildDrawers(
+  input: DrawersInput,
+  /** Optional build-progress callback (0..1), used by the worker pipeline. */
+  onProgress?: (fraction: number) => void
+): DrawersResult {
   const warnings: string[] = [];
 
   const W = Math.max(20, input.cabinetWidthMm);
@@ -1302,7 +1280,6 @@ export function buildDrawers(input: DrawersInput): DrawersResult {
   ): { rect: RecessRect; depth: number } | null => {
     if (!decor) return null;
     const clr = Math.max(0, decor.clearanceMm);
-    const thickness = Math.max(0.2, recess + proud - 0.05);
     const fd = faceDecor(fg, decor.palette, decor.inlay, {
       recessMm: recess,
       proudMm: proud,
@@ -1594,6 +1571,7 @@ export function buildDrawers(input: DrawersInput): DrawersResult {
       color: input.drawerColor,
       positions: aTray,
     });
+    onProgress?.(0.1 + (0.8 * (k + 1)) / N);
   }
   parts.push(...frontParts, ...trayParts, ...decorParts);
   assembledParts.push(...decorGlued);

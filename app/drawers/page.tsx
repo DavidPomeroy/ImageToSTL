@@ -17,7 +17,8 @@ import DrawersControls, {
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
-import { buildDrawers, type DrawersResult } from "@/lib/drawers";
+import type { DrawersJobResult } from "@/lib/geometryJobs";
+import { runGeometryTask, isCancelled } from "@/lib/geometryRunner";
 import type { DecorDesign, DecorInput } from "@/lib/decor";
 import {
   countDesignColours,
@@ -29,7 +30,15 @@ import {
 import { detectDesignPalette, designFromPixels, readDesignPixels } from "@/lib/decorRaster";
 import type { DesignPixels } from "@/lib/decorRaster";
 import type { RGB } from "@/lib/quantize";
-import { saveBlob } from "@/lib/download";
+import { safeFileBase, saveBlob } from "@/lib/download";
+import { checkImagePixels } from "@/lib/uploadGuard";
+import { saveToolImage } from "@/lib/projectStore";
+import { useStoredToolImage } from "@/components/useStoredToolImage";
+import {
+  DEFAULT_DRAWERS_CFG as DEFAULT_CFG,
+  normalizeDrawersCfg,
+} from "@/lib/toolSettings";
+import { emitToast } from "@/lib/toast";
 import { SAMPLE_IMAGE_NAME, sampleImageDataUrl } from "@/lib/sampleImage";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
@@ -49,41 +58,6 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   }, [value, delayMs]);
   return v;
 }
-
-const DEFAULT_CFG: DrawersControlValues = {
-  cabinetWidthMm: 120,
-  cabinetDepthMm: 120,
-  cabinetHeightMm: 120,
-  wallMm: 4,
-  floorMm: 4,
-  roofMm: 4,
-  shelfMm: 4,
-  shelfRailMm: 10,
-  drawerCount: 3,
-  trayWallMm: 3,
-  trayFloorMm: 3,
-  frontMm: 5,
-  chamferMm: 3,
-  fitClearanceMm: 0.3,
-  gapMm: 0.4,
-  decorFaces: ["front"],
-  decorRecessMm: 1.2,
-  decorProudMm: 0,
-  decorClearanceMm: 0,
-  decorFill: false,
-  decorSizePct: 0.8,
-  decorResolution: 128,
-  decorColorCount: 4,
-  decorBackgroundInlay: true,
-  decorBackground: "face",
-  decorInlay: [],
-  resolution: 200,
-  color: [245, 200, 30],
-  drawerColor: [240, 240, 240],
-  frontColor: [235, 235, 240],
-  trayWallStyle: "solid",
-  hexMm: 10,
-};
 
 /** 2D top-down footprint preview: cabinet walls, cavity floor and the opening. */
 function DrawersPreview2D({
@@ -120,24 +94,29 @@ export default function DrawersPage() {
   const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<DrawersControlValues>(
     "drawers.cfg",
     DEFAULT_CFG,
-    "drawers"
+    "drawers",
+    normalizeDrawersCfg
   );
   const patch = useCallback(
     (p: Partial<DrawersControlValues>) => setCfg((c) => ({ ...c, ...p })),
-    []
+    [setCfg]
   );
 
   const [fitNonce, setFitNonce] = useState(0);
   const [assembledFitNonce, setAssembledFitNonce] = useState(0);
   const [drawersOpen, setDrawersOpen] = useState(false);
   const [busy, setBusy] = useState<"3mf" | "stl" | null>(null);
-  const [result, setResult] = useState<DrawersResult | null>(null);
+  const [result, setResult] = useState<DrawersJobResult | null>(null);
   const [processing, setProcessing] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
+  const [buildError, setBuildError] = useState<string | null>(null);
+  /** Build progress (0..1) reported by the geometry worker. */
+  const [buildProgress, setBuildProgress] = useState(0);
 
   // ---- decoration: the uploaded image, its palette and its design grid ----
   const [decorImage, setDecorImage] = useState<HTMLImageElement | null>(null);
   const [decorName, setDecorName] = useState<string | null>(null);
+  const [decorError, setDecorError] = useState<string | null>(null);
   const [decorPalette, setDecorPalette] = useState<RGB[]>([]);
   /** The palette the *design grid* was mapped with (never edited by a swatch). */
   const [decorMapPalette, setDecorMapPalette] = useState<RGB[]>([]);
@@ -150,17 +129,44 @@ export default function DrawersPage() {
   const debCfg = useDebouncedValue(cfg, 160);
   const debDecorRes = useDebouncedValue(cfg.decorResolution, 160);
 
-  const onDecorFile = useCallback((file: File) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
+  // Restore the last uploaded decoration from IndexedDB.
+  const { touch: touchDecorRestore } = useStoredToolImage(
+    "drawers-decor",
+    (img, name, url) => {
       setDecorImage(img);
-      setDecorName(file.name.replace(/\.[^.]+$/, "") || "image");
+      setDecorName(name);
+      setDecorError(null);
       URL.revokeObjectURL(url);
-    };
-    img.onerror = () => URL.revokeObjectURL(url);
-    img.src = url;
-  }, []);
+    }
+  );
+
+  const onDecorFile = useCallback(
+    (file: File) => {
+      touchDecorRestore();
+      setDecorError(null);
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const problem = checkImagePixels(file.name, img);
+        if (problem) {
+          URL.revokeObjectURL(url);
+          setDecorError(problem);
+          return;
+        }
+        const name = file.name.replace(/\.[^.]+$/, "") || "image";
+        setDecorImage(img);
+        setDecorName(name);
+        URL.revokeObjectURL(url);
+        void saveToolImage("drawers-decor", name, file);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        setDecorError(`Couldn’t read “${file.name}” — try a PNG, JPG or WebP image.`);
+      };
+      img.src = url;
+    },
+    [touchDecorRestore]
+  );
 
   const onDecorSample = useCallback(() => {
     const url = sampleImageDataUrl();
@@ -169,6 +175,7 @@ export default function DrawersPage() {
     img.onload = () => {
       setDecorImage(img);
       setDecorName(SAMPLE_IMAGE_NAME);
+      setDecorError(null);
     };
     img.src = url;
   }, []);
@@ -176,6 +183,7 @@ export default function DrawersPage() {
   const removeDecor = useCallback(() => {
     setDecorImage(null);
     setDecorName(null);
+    setDecorError(null);
     setDecorPalette([]);
     setDecorMapPalette([]);
     setDecorCounts([]);
@@ -265,7 +273,7 @@ export default function DrawersPage() {
             }),
       };
     });
-  }, [decorDetect, cfg.decorColorCount, decorDetectNonce]);
+  }, [decorDetect, cfg.decorColorCount, decorDetectNonce, setCfg]);
 
   const decorDesign = useMemo((): DecorDesign | null => {
     if (!decorImage || decorMapPalette.length === 0) return null;
@@ -319,10 +327,15 @@ export default function DrawersPage() {
 
   useEffect(() => {
     setProcessing(true);
-    const id = setTimeout(() => setShowLoading(true), 250);
-    const t = setTimeout(() => {
-      try {
-        const r = buildDrawers({
+    setBuildProgress(0);
+    const showTimer = setTimeout(() => setShowLoading(true), 250);
+    let live = true;
+    // Build in the Web Worker (with a progress readout) so the page stays
+    // responsive; changing a setting cancels the previous build.
+    const task = runGeometryTask<"drawers">(
+      {
+        kind: "drawers",
+        args: {
           cabinetWidthMm: debCfg.cabinetWidthMm,
           cabinetDepthMm: debCfg.cabinetDepthMm,
           cabinetHeightMm: debCfg.cabinetHeightMm,
@@ -345,22 +358,38 @@ export default function DrawersPage() {
           trayWallStyle: debCfg.trayWallStyle,
           hexMm: debCfg.hexMm,
           decor,
-        });
+        },
+      },
+      (f) => {
+        if (live) setBuildProgress(f);
+      }
+    );
+    task.promise
+      .then((r) => {
+        if (!live) return;
         setResult(r);
         setFitNonce((n) => n + 1);
         setAssembledFitNonce((n) => n + 1);
-      } catch (e) {
+        setBuildError(null);
+      })
+      .catch((e) => {
+        if (!live || isCancelled(e)) return;
         console.error(e);
         setResult(null);
-      } finally {
+        setBuildError(
+          "Couldn’t build the drawers with these settings — try smaller drawers, thinner walls or a lower resolution."
+        );
+      })
+      .finally(() => {
+        if (!live) return;
+        clearTimeout(showTimer);
         setProcessing(false);
         setShowLoading(false);
-        clearTimeout(id);
-      }
-    }, 40);
+      });
     return () => {
-      clearTimeout(t);
-      clearTimeout(id);
+      live = false;
+      clearTimeout(showTimer);
+      task.cancel();
     };
   }, [debCfg, decor]);
 
@@ -409,9 +438,15 @@ export default function DrawersPage() {
       `drawers-${Math.round(cfg.cabinetWidthMm)}x${Math.round(
         cfg.cabinetDepthMm
       )}x${Math.round(cfg.cabinetHeightMm)}-${cfg.drawerCount}drawer${
-        decorName ? `-${decorName}` : ""
+        decorName ? `-${safeFileBase(decorName, "decor")}` : ""
       }`,
-    [cfg.cabinetWidthMm, cfg.cabinetDepthMm, cfg.cabinetHeightMm, cfg.drawerCount]
+    [
+      cfg.cabinetWidthMm,
+      cfg.cabinetDepthMm,
+      cfg.cabinetHeightMm,
+      cfg.drawerCount,
+      decorName,
+    ]
   );
 
   const download3MF = useCallback(async () => {
@@ -419,6 +454,9 @@ export default function DrawersPage() {
     setBusy("3mf");
     try {
       saveBlob(await build3MF(parts), `${fileBase}.3mf`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the 3MF — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -433,6 +471,9 @@ export default function DrawersPage() {
       } else {
         saveBlob(await buildSTLZip(parts), `${fileBase}-stl.zip`);
       }
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the STL — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -471,6 +512,7 @@ export default function DrawersPage() {
                 onChange={patch}
                 decor={{
                   fileName: decorName,
+                  error: decorError,
                   onFile: onDecorFile,
                   onSample: onDecorSample,
                   onRemove: removeDecor,
@@ -528,7 +570,11 @@ export default function DrawersPage() {
                         centerMm={result.centerMm}
                         fitNonce={fitNonce}
                       />
-                      {showLoading && <LoadingOverlay title="Building…" />}
+                      {showLoading && (
+                        <LoadingOverlay
+                          title={`Building…${buildProgress > 0 ? ` ${Math.round(buildProgress * 100)}%` : ""}`}
+                        />
+                      )}
                     </div>
                   </div>
                   <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/50">
@@ -554,7 +600,11 @@ export default function DrawersPage() {
                         fitNonce={assembledFitNonce}
                         motion={assembledMotion}
                       />
-                      {showLoading && <LoadingOverlay title="Building…" />}
+                      {showLoading && (
+                        <LoadingOverlay
+                          title={`Building…${buildProgress > 0 ? ` ${Math.round(buildProgress * 100)}%` : ""}`}
+                        />
+                      )}
                     </div>
                   </div>
                 </div>
@@ -634,8 +684,14 @@ export default function DrawersPage() {
                 </div>
               </>
             ) : (
-              <div className="flex h-96 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 text-sm text-zinc-500">
-                Building…
+              <div className="flex h-96 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 px-6 text-center text-sm text-zinc-500">
+                {buildError ? (
+                  <span role="alert" className="text-amber-300">
+                    {buildError}
+                  </span>
+                ) : (
+                  "Building…"
+                )}
               </div>
             )}
           </section>

@@ -18,9 +18,15 @@ import BoxControls, {
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
-import { buildBox, type BoxResult } from "@/lib/box";
+import type { BoxJobResult } from "@/lib/geometryJobs";
+import { runGeometryTask, isCancelled } from "@/lib/geometryRunner";
 import { takeBoxPrefill } from "@/lib/boxPrefill";
 import { saveBlob } from "@/lib/download";
+import {
+  DEFAULT_BOX_CFG as DEFAULT_CFG,
+  normalizeBoxCfg,
+} from "@/lib/toolSettings";
+import { emitToast } from "@/lib/toast";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
@@ -39,24 +45,6 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   }, [value, delayMs]);
   return v;
 }
-
-const DEFAULT_CFG: BoxControlValues = {
-  plateWidthMm: 100,
-  plateHeightMm: 80,
-  plateThicknessMm: 5,
-  shapeType: "rectangle",
-  shapeSize: 1,
-  wallMm: 3,
-  depthMm: 30,
-  lid: "separate",
-  overhangMm: 1.5,
-  clearanceMm: 0.3,
-  plugDepthMm: 5,
-  plugChamferMm: 3,
-  hingeClearanceMm: 0.3,
-  resolution: 220,
-  color: [24, 24, 27],
-};
 
 /** 2D footprint preview: box material, cavity floor and the opening. */
 function BoxPreview2D({
@@ -92,18 +80,20 @@ export default function BoxPage() {
   const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<BoxControlValues>(
     "box.cfg",
     DEFAULT_CFG,
-    "box"
+    "box",
+    normalizeBoxCfg
   );
   const patch = useCallback(
     (p: Partial<BoxControlValues>) => setCfg((c) => ({ ...c, ...p })),
-    []
+    [setCfg]
   );
 
   const [fitNonce, setFitNonce] = useState(0);
   const [busy, setBusy] = useState<"3mf" | "stl" | null>(null);
-  const [result, setResult] = useState<BoxResult | null>(null);
+  const [result, setResult] = useState<BoxJobResult | null>(null);
   const [processing, setProcessing] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
+  const [buildError, setBuildError] = useState<string | null>(null);
   /** True when the plate settings were carried over from Image → 3D. */
   const [prefill, setPrefill] = useState(false);
   /** Shape centre on the plate (0.5 = centred); set from the Image → 3D copy. */
@@ -124,48 +114,63 @@ export default function BoxPage() {
       plateThicknessMm: p.plateThicknessMm,
     }));
     setShapeCentre({ cx: p.shapeCx, cy: p.shapeCy });
-  }, []);
+  }, [setCfg]);
 
   const debCfg = useDebouncedValue(cfg, 160);
 
   useEffect(() => {
     setProcessing(true);
-    const id = setTimeout(() => setShowLoading(true), 250);
-    const t = setTimeout(() => {
-      try {
-        const r = buildBox({
-          plateWidthMm: debCfg.plateWidthMm,
-          plateHeightMm: debCfg.plateHeightMm,
-          plateThicknessMm: debCfg.plateThicknessMm,
-          shapeType: debCfg.shapeType,
-          shapeCx: shapeCentre.cx,
-          shapeCy: shapeCentre.cy,
-          shapeSize: debCfg.shapeSize,
-          wallMm: debCfg.wallMm,
-          depthMm: debCfg.depthMm,
-          overhangMm: debCfg.overhangMm,
-          clearanceMm: debCfg.clearanceMm,
-          plugDepthMm: debCfg.plugDepthMm,
-          plugChamferMm: debCfg.plugChamferMm,
-          hingeClearanceMm: debCfg.hingeClearanceMm,
-          lid: debCfg.lid,
-          resolution: debCfg.resolution,
-          color: debCfg.color,
-        });
+    const showTimer = setTimeout(() => setShowLoading(true), 250);
+    let live = true;
+    // Build in the Web Worker so the page stays responsive; changing a setting
+    // cancels the previous build (lib/geometryRunner).
+    const task = runGeometryTask<"box">({
+      kind: "box",
+      args: {
+        plateWidthMm: debCfg.plateWidthMm,
+        plateHeightMm: debCfg.plateHeightMm,
+        plateThicknessMm: debCfg.plateThicknessMm,
+        shapeType: debCfg.shapeType,
+        shapeCx: shapeCentre.cx,
+        shapeCy: shapeCentre.cy,
+        shapeSize: debCfg.shapeSize,
+        wallMm: debCfg.wallMm,
+        depthMm: debCfg.depthMm,
+        overhangMm: debCfg.overhangMm,
+        clearanceMm: debCfg.clearanceMm,
+        plugDepthMm: debCfg.plugDepthMm,
+        plugChamferMm: debCfg.plugChamferMm,
+        hingeClearanceMm: debCfg.hingeClearanceMm,
+        lid: debCfg.lid,
+        resolution: debCfg.resolution,
+        color: debCfg.color,
+      },
+    });
+    task.promise
+      .then((r) => {
+        if (!live) return;
         setResult(r);
         setFitNonce((n) => n + 1);
-      } catch (e) {
+        setBuildError(null);
+      })
+      .catch((e) => {
+        if (!live || isCancelled(e)) return;
         console.error(e);
         setResult(null);
-      } finally {
+        setBuildError(
+          "Couldn’t build the box with these settings — try different dimensions or wall thicknesses."
+        );
+      })
+      .finally(() => {
+        if (!live) return;
+        clearTimeout(showTimer);
         setProcessing(false);
         setShowLoading(false);
-        clearTimeout(id);
-      }
-    }, 40);
+      });
     return () => {
-      clearTimeout(t);
-      clearTimeout(id);
+      live = false;
+      clearTimeout(showTimer);
+      task.cancel();
     };
   }, [debCfg, shapeCentre]);
 
@@ -192,6 +197,9 @@ export default function BoxPage() {
     setBusy("3mf");
     try {
       saveBlob(await build3MF(parts), `${fileBase}.3mf`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the 3MF — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -206,6 +214,9 @@ export default function BoxPage() {
       } else {
         saveBlob(await buildSTLZip(parts), `${fileBase}-stl.zip`);
       }
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the STL — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -355,8 +366,14 @@ export default function BoxPage() {
                 </div>
               </>
             ) : (
-              <div className="flex h-96 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 text-sm text-zinc-500">
-                Building…
+              <div className="flex h-96 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 px-6 text-center text-sm text-zinc-500">
+                {buildError ? (
+                  <span role="alert" className="text-amber-300">
+                    {buildError}
+                  </span>
+                ) : (
+                  "Building…"
+                )}
               </div>
             )}
           </section>

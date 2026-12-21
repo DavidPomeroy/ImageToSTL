@@ -8,6 +8,7 @@
 
 import earcut from "earcut";
 import { latToTileY, type BBox } from "./geo";
+import { fetchWithTimeout, isAbortError } from "./net";
 import type { RGB } from "./quantize";
 import type { TriangleSoup } from "./mesh";
 
@@ -33,9 +34,18 @@ export interface BuildingOptions {
   defaultHeightM: number;
   /** Safety cap on the number of footprints. */
   maxBuildings: number;
+  /** Optional caller signal: aborting it cancels the lookup. */
+  signal?: AbortSignal;
 }
 
-const OVERPASS = "https://overpass-api.de/api/interpreter";
+/**
+ * Overpass instances, tried in order: the main instance can be rate-limited or
+ * restarting, in which case the community mirror takes over.
+ */
+const OVERPASS_ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+];
 
 /** Resolve a footprint's height in metres. */
 export function buildingHeight(
@@ -63,17 +73,40 @@ export async function fetchBuildings(
     `[out:json][timeout:25];(` +
     `way["building"](${bbox.south},${bbox.west},${bbox.north},${bbox.east});` +
     `);out geom;`;
-  const res = await fetch(OVERPASS, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: "data=" + encodeURIComponent(query),
-  });
-  if (!res.ok) {
-    throw new Error(
-      res.status === 429 || res.status === 504
-        ? "The building service is busy — try a smaller area in a moment."
-        : `Building lookup failed (${res.status}).`
-    );
+
+  let res: Response | null = null;
+  let lastError: unknown = null;
+  for (const endpoint of OVERPASS_ENDPOINTS) {
+    try {
+      const attempt = await fetchWithTimeout(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "data=" + encodeURIComponent(query),
+        signal: opts.signal,
+        timeoutMs: 30_000,
+      });
+      // Busy / gateway errors are worth retrying on the mirror; other HTTP
+      // errors (e.g. a malformed query) are not.
+      if (attempt.ok) {
+        res = attempt;
+        break;
+      }
+      lastError =
+        attempt.status === 429 || attempt.status === 504 || attempt.status >= 500
+          ? new Error("busy")
+          : new Error(`Building lookup failed (${attempt.status}).`);
+      if ((lastError as Error).message !== "busy") break;
+    } catch (e) {
+      if (isAbortError(e)) throw e;
+      lastError = e;
+    }
+  }
+  if (!res) {
+    throw lastError instanceof Error && lastError.message === "busy"
+      ? new Error("The building service is busy — try a smaller area in a moment.")
+      : lastError instanceof Error
+        ? lastError
+        : new Error("Building lookup failed.");
   }
   const json = (await res.json()) as {
     elements?: {

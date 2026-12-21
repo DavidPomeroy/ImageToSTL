@@ -36,8 +36,14 @@ export interface TerrainOpts {
   seaLevelNorm: number;
   /** Single-colour terrain colour (also the fallback band colour). */
   color: RGB;
-  /** 1 = single colour; >1 = stepped contour bands (multi-colour). */
+  /** 1 = single colour; >1 = colour bands split by elevation. */
   bands: number;
+  /**
+   * Multi-colour only: flatten each band to its ceiling (terraced contour
+   * plateaus, the original stepped look) instead of keeping the relief detail
+   * inside each band. Default false — colour changes at horizontal layers.
+   */
+  stepped?: boolean;
   /** Band colours, low → high (length >= bands). */
   bandColors: RGB[];
   /** Optional raised rectangular frame (own part/colour). */
@@ -72,8 +78,9 @@ function translate(positions: number[], dx: number, dy: number): void {
 
 /**
  * Bilinear terrain surface height (model Z, mm) at a model point, using the
- * same formula as `buildTerrainFromHeights` (sea level, layer snap and stepped
- * bands). Used to ground things like OSM buildings on the terrain.
+ * same formula as `buildTerrainFromHeights` (sea level, layer snap and — for
+ * the opt-in stepped plateaus — the band ceiling). Used to ground things like
+ * OSM buildings on the terrain.
  */
 export function makeGroundSampler(
   normIn: Float32Array,
@@ -84,6 +91,7 @@ export function makeGroundSampler(
 ): (xMm: number, yMm: number) => number {
   const sea = Math.max(0, Math.min(0.95, opts.seaLevelNorm));
   const bands = Math.max(1, Math.floor(opts.bands));
+  const stepped = bands > 1 && opts.stepped === true;
   const at = (x: number, y: number): number => {
     const xi = x < 0 ? 0 : x > gw - 1 ? gw - 1 : x;
     const yi = y < 0 ? 0 : y > gh - 1 ? gh - 1 : y;
@@ -91,13 +99,16 @@ export function makeGroundSampler(
   };
   const surface = (nm: number): number => {
     const v = nm < sea ? sea : nm > 1 ? 1 : nm;
-    if (bands <= 1)
-      return snap(opts.baseMm + v * opts.reliefMm, opts.layerHeight);
-    const level = Math.min(bands - 1, Math.floor(v * bands));
-    return snap(
-      opts.baseMm + ((level + 1) / bands) * opts.reliefMm,
-      opts.layerHeight
-    );
+    if (stepped) {
+      // Terraced plateaus put the ground on the band's flat ceiling; the
+      // default colour strata keep the true surface (same as single-colour).
+      const level = Math.min(bands - 1, Math.floor(v * bands));
+      return snap(
+        opts.baseMm + ((level + 1) / bands) * opts.reliefMm,
+        opts.layerHeight
+      );
+    }
+    return snap(opts.baseMm + v * opts.reliefMm, opts.layerHeight);
   };
   return (xMm: number, yMm: number): number => {
     // cell centres sit at (x+0.5)*s; grid row 0 is the top (max Y).
@@ -122,7 +133,9 @@ export function buildTerrainFromHeights(
   normIn: Float32Array,
   gw: number,
   gh: number,
-  opts: TerrainOpts
+  opts: TerrainOpts,
+  /** Optional build-progress callback (0..1), used by the worker pipeline. */
+  onProgress?: (fraction: number) => void
 ): TerrainResult {
   const warnings: string[] = [];
   const pixelSize = opts.widthMm / gw;
@@ -158,9 +171,11 @@ export function buildTerrainFromHeights(
       z1: opts.baseMm + opts.reliefMm,
       positions: buildHeightfieldGeometry(z0s, z1s, gw, gh, pixelSize),
     });
-  } else {
-    // Stepped contour bands: quantize elevation to `bands` flat plateaus and
-    // nest them (band j is solid where level >= j) so each colour is a slab.
+  } else if (opts.stepped) {
+    // Stepped contour plateaus (opt-in): quantize elevation to `bands` flat
+    // plateaus and nest them (band j is solid where level >= j) so each
+    // colour is a slab. Deliberately flattens the relief inside each band —
+    // a terraced contour-map look, not the natural terrain surface.
     const level = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       level[i] = Math.min(bands - 1, Math.floor(norm[i] * bands));
@@ -187,13 +202,84 @@ export function buildTerrainFromHeights(
         z1: opts.baseMm + ((j + 1) / bands) * opts.reliefMm,
         positions: buildHeightfieldGeometry(z0s, z1s, gw, gh, pixelSize),
       });
+      onProgress?.(0.1 + (0.55 * (j + 1)) / bands);
+    }
+  } else {
+    // Colour strata: split every column horizontally at the band heights, so
+    // the top surface keeps the full terrain detail — the union of the parts
+    // is exactly the single-colour solid. Band j fills [Z_j, min(surf, Z_j+1)]
+    // with Z_j = base + j/bands * relief snapped to print layers: the same
+    // elevation thresholds the relief uses, so the colour map seen from above
+    // is unchanged and each band lives in its own z range (swap filament at
+    // the band heights, or give each band its own extruder).
+    // Round to the same nanometre grid as `quantizeZ` (lib/mesh) so band
+    // planes and per-cell surfaces are clean decimal values: the 0..1
+    // elevations are float32, so a surface that is mathematically on a plane
+    // can sit a few 1e-7 mm off it, which would otherwise emit hairline wall
+    // slivers. TOL then lands near-plane heights exactly on the plane (and
+    // treats sub-tolerance cells as empty) — well below anything printable,
+    // and safely wider than the float32 noise.
+    const grid = (v: number): number => Math.round(v * 1e6) / 1e6;
+    const TOL = 1e-3;
+    const surf = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      surf[i] = grid(
+        snap(opts.baseMm + norm[i] * opts.reliefMm, opts.layerHeight)
+      );
+    }
+    const zAt = (j: number): number =>
+      grid(snap(opts.baseMm + (j / bands) * opts.reliefMm, opts.layerHeight));
+    let merged = 0;
+    for (let j = 0; j < bands; j++) {
+      // The lowest band starts at the model base (0, or the base plate's top
+      // when a plate is present), like the single-colour relief.
+      const z0v = j === 0 ? zBase : zAt(j);
+      const hi = zAt(j + 1);
+      if (hi <= z0v + TOL) {
+        // Both band planes snapped to the same print layer: nothing to fill.
+        merged++;
+        continue;
+      }
+      const z0s = new Float32Array(n);
+      const z1s = new Float32Array(n);
+      if (z0v > 0) z0s.fill(z0v);
+      let used = 0;
+      let top = 0;
+      for (let i = 0; i < n; i++) {
+        let t = surf[i] < hi ? surf[i] : hi;
+        if (t > hi - TOL) t = hi; // hug the plane -> land exactly on it
+        if (t > z0v + TOL) {
+          z1s[i] = t;
+          if (t > top) top = t;
+          used++;
+        }
+      }
+      if (used === 0) continue;
+      parts.push({
+        name: `Elevation ${j + 1}/${bands}`,
+        color: opts.bandColors[j] ?? opts.color,
+        z0: z0v,
+        z1: top,
+        positions: buildHeightfieldGeometry(z0s, z1s, gw, gh, pixelSize),
+      });
+      onProgress?.(0.1 + (0.55 * (j + 1)) / bands);
+    }
+    if (merged > 0) {
+      warnings.push(
+        `${merged} colour band${merged === 1 ? " is" : "s are"} thinner than ` +
+          `one print layer (${opts.layerHeight} mm) and ${
+            merged === 1 ? "was" : "were"
+          } merged — raise the max relief height or lower the band count.`
+      );
     }
   }
 
+  onProgress?.(0.7);
   if (opts.frame && opts.frame.widthMm > 0) {
     const plate = buildPlate(gw, gh, pixelSize, opts);
     if (plate) parts.push(plate);
   }
+  onProgress?.(0.9);
 
   const { bboxMm, centerMm } = modelBounds(parts);
   let maxHeightMm = 0;

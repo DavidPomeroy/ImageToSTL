@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import { checkImageFile, checkImageType } from "@/lib/uploadGuard";
 
 export default function Dropzone({
   onFile,
   fileName,
-  note = "PNG · JPG · WebP — transparent areas become empty space",
+  note = "PNG · JPG · WebP · SVG — transparent areas become empty space",
   error = null,
 }: {
   onFile: (file: File) => void;
@@ -22,14 +23,14 @@ export default function Dropzone({
   const handleFiles = useCallback(
     (files: FileList | null) => {
       const f = files?.[0];
-      if (f && f.type.startsWith("image/")) {
-        setLocalError(null);
-        onFile(f);
-      } else if (f) {
-        setLocalError(
-          `“${f.name}” isn't an image — drop a PNG, JPG or WebP file.`
-        );
+      if (!f) return;
+      const problem = checkImageType(f) ?? checkImageFile(f);
+      if (problem) {
+        setLocalError(problem);
+        return;
       }
+      setLocalError(null);
+      onFile(f);
     },
     [onFile]
   );
@@ -37,9 +38,20 @@ export default function Dropzone({
   const shownError = error ?? localError;
 
   return (
-    <button
-      type="button"
+    // A div with role="button" (not a <button>): the hidden file input may not
+    // be nested inside a button element (invalid interactive content), and a
+    // div keeps the whole zone clickable + keyboard-operable.
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={fileName ? `Replace image ${fileName}` : "Upload an image"}
       onClick={() => inputRef.current?.click()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          inputRef.current?.click();
+        }
+      }}
       onDragOver={(e) => {
         e.preventDefault();
         setDragOver(true);
@@ -50,7 +62,7 @@ export default function Dropzone({
         setDragOver(false);
         handleFiles(e.dataTransfer.files);
       }}
-      className={`flex w-full flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 ${
+      className={`flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 ${
         dragOver
           ? "border-emerald-400 bg-emerald-400/10"
           : shownError
@@ -63,7 +75,11 @@ export default function Dropzone({
         type="file"
         accept="image/*"
         className="hidden"
-        onChange={(e) => handleFiles(e.target.files)}
+        onChange={(e) => {
+          handleFiles(e.target.files);
+          // Allow re-picking the same file after an error.
+          e.target.value = "";
+        }}
       />
       <svg
         className="mb-3 h-8 w-8 text-zinc-500"
@@ -103,6 +119,6 @@ export default function Dropzone({
           {shownError}
         </span>
       )}
-    </button>
+    </div>
   );
 }

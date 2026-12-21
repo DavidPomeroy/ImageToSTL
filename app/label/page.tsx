@@ -12,7 +12,7 @@ import {
 import { useStoredState } from "@/components/useStoredState";
 import { encodeState } from "@/lib/urlState";
 import LabelControls, { type LabelSettings } from "@/components/LabelControls";
-import { LoadingOverlay, Spinner } from "@/components/Spinner";
+import { LoadingOverlay } from "@/components/Spinner";
 import PrintSummary from "@/components/PrintSummary";
 import { TEXT_FONTS, useFontsReady, useResolvedFontFamilies } from "@/components/TextControls";
 import { build3MF, buildSTLZip } from "@/lib/exporters";
@@ -25,8 +25,17 @@ import {
 } from "@/lib/label";
 import { modelBounds } from "@/lib/bounds";
 import { countNonManifoldEdges } from "@/lib/meshCheck";
-import { rgbToHex } from "@/lib/quantize";
 import { saveBlob } from "@/lib/download";
+import {
+  DEFAULT_LABEL_SETTINGS as DEFAULT_SETTINGS,
+  LABEL_ENTRY_DEFAULTS,
+  MAX_LABEL_ENTRIES,
+  normalizeLabelEntries,
+  normalizeLabelSettings,
+  type LabelEntry,
+} from "@/lib/toolSettings";
+import { emitToast } from "@/lib/toast";
+import { loadUploadedFont } from "@/lib/loadFont";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
@@ -36,22 +45,6 @@ const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
     </div>
   ),
 });
-
-interface LabelEntry {
-  id: number;
-  textTop: string;
-  textBottom: string;
-  /** Second text set — drawn in the same rows as the first, with its own alignment. */
-  textTop2: string;
-  textBottom2: string;
-  fontIdx: number;
-  bold: boolean;
-  italic: boolean;
-  textScale: number;
-  singleFontSize: boolean;
-  align: LabelAlign;
-  align2: LabelAlign;
-}
 
 interface AggResult {
   parts: { name: string; color: [number, number, number]; positions: number[] }[];
@@ -99,34 +92,7 @@ function offsetPositions(positions: number[], dx: number, dy: number) {
   return out;
 }
 
-const DEFAULT_SETTINGS: LabelSettings = {
-  widthMm: 34.7,
-  heightMm: 12.5,
-  plateMm: 1,
-  textMm: 0.3,
-  textStyle: "raised",
-  marginXMm: 1.5,
-  marginYMm: 1,
-  plateColor: [37, 99, 235],
-  textColor: [245, 245, 245],
-};
-
-const DEFAULT_ENTRY: LabelEntry = {
-  id: 1,
-  textTop: "Top",
-  textBottom: "Bottom",
-  textTop2: "",
-  textBottom2: "",
-  fontIdx: 6,
-  bold: false,
-  italic: false,
-  textScale: 1.2,
-  singleFontSize: true,
-  align: "center",
-  align2: "center",
-};
-
-let nextId = 2;
+const DEFAULT_ENTRY: LabelEntry = { ...LABEL_ENTRY_DEFAULTS };
 
 function AlignPicker({
   value,
@@ -162,16 +128,18 @@ export default function LabelPage() {
   const [settings, setSettings, resetSettings] = useStoredState<LabelSettings>(
     "label.settings",
     DEFAULT_SETTINGS,
-    "label"
+    "label",
+    normalizeLabelSettings
   );
   const [entries, setEntries] = useStoredState<LabelEntry[]>(
     "label.entries",
     () => [DEFAULT_ENTRY],
-    "labels"
+    "labels",
+    normalizeLabelEntries
   );
   const patchSettings = useCallback(
     (p: Partial<LabelSettings>) => setSettings((c) => ({ ...c, ...p })),
-    []
+    [setSettings]
   );
 
   const getShareUrl = useCallback(() => {
@@ -189,6 +157,7 @@ export default function LabelPage() {
   const [processing, setProcessing] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
   const [badEdges, setBadEdges] = useState(0);
+  const [buildError, setBuildError] = useState<string | null>(null);
 
   // Settings and text entry both rebuild after ~250ms.
   const debSettings = useDebouncedValue(settings, 250);
@@ -309,9 +278,13 @@ export default function LabelPage() {
           centerMm,
           warnings,
         });
+        setBuildError(null);
       } catch (e) {
         console.error(e);
         setResult(null);
+        setBuildError(
+          "Couldn’t build the labels with these settings — try shorter text, a smaller text size or a thicker label."
+        );
       } finally {
         setProcessing(false);
         setShowLoading(false);
@@ -326,19 +299,13 @@ export default function LabelPage() {
   }, [debSettings, debEntries, fontsReady, fontLoading, customFamily]);
 
   const onUploadFont = useCallback((file: File) => {
-    const name = file.name.replace(/\.[^.]+$/, "") || "CustomFont";
     setFontLoading(true);
-    (async () => {
+    void (async () => {
       try {
-        const buf = await file.arrayBuffer();
-        const face = new FontFace(name, buf);
-        const loaded = await face.load();
-        document.fonts.add(loaded);
+        const name = await loadUploadedFont(file);
+        if (!name) return;
         setCustomFamily(name);
         setFitNonce((n) => n + 1);
-      } catch (e) {
-        console.error(e);
-        alert("Could not load that font file.");
       } finally {
         setFontLoading(false);
       }
@@ -347,12 +314,16 @@ export default function LabelPage() {
 
   const addEntry = useCallback(() => {
     setEntries((es) => {
+      // Keep the list within the cap enforced by normalizeLabelEntries, so
+      // nothing the user adds is dropped on the next reload.
+      if (es.length >= MAX_LABEL_ENTRIES) return es;
       // New labels copy the font/size settings of the last label (text starts blank).
       const last = es[es.length - 1] ?? DEFAULT_ENTRY;
+      const nextId = es.reduce((max, e) => Math.max(max, e.id), 0) + 1;
       return [
         ...es,
         {
-          id: nextId++,
+          id: nextId,
           textTop: "",
           textBottom: "",
           textTop2: "",
@@ -367,15 +338,15 @@ export default function LabelPage() {
         },
       ];
     });
-  }, []);
+  }, [setEntries]);
 
   const removeEntry = useCallback((id: number) => {
     setEntries((es) => (es.length > 1 ? es.filter((e) => e.id !== id) : es));
-  }, []);
+  }, [setEntries]);
 
   const updateEntry = useCallback((id: number, patch: Partial<LabelEntry>) => {
     setEntries((es) => es.map((e) => (e.id === id ? { ...e, ...patch } : e)));
-  }, []);
+  }, [setEntries]);
 
   const parts = useMemo(
     () =>
@@ -402,6 +373,9 @@ export default function LabelPage() {
     setBusy("3mf");
     try {
       saveBlob(await build3MF(parts), `${fileBase}-labels.3mf`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the 3MF — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -412,6 +386,9 @@ export default function LabelPage() {
     setBusy("stl");
     try {
       saveBlob(await buildSTLZip(parts), `${fileBase}-labels-stl.zip`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the STL — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -714,8 +691,16 @@ export default function LabelPage() {
                     className="max-h-72 rounded border border-zinc-800"
                   />
                 ) : (
-                  <div className="flex h-48 items-center justify-center text-sm text-zinc-500">
-                    {fontLoading || !fontsReady ? "Loading font…" : "Building…"}
+                  <div className="flex h-48 items-center justify-center px-6 text-center text-sm text-zinc-500">
+                    {fontLoading || !fontsReady ? (
+                      "Loading font…"
+                    ) : buildError ? (
+                      <span role="alert" className="text-amber-300">
+                        {buildError}
+                      </span>
+                    ) : (
+                      "Building…"
+                    )}
                   </div>
                 )}
               </div>
@@ -738,8 +723,16 @@ export default function LabelPage() {
                 )}
                 {showLoading && <LoadingOverlay title="Building…" />}
                 {!result && (
-                  <div className="flex h-full items-center justify-center text-sm text-zinc-500">
-                    {fontLoading || !fontsReady ? "Loading font…" : "Building…"}
+                  <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-500">
+                    {fontLoading || !fontsReady ? (
+                      "Loading font…"
+                    ) : buildError ? (
+                      <span role="alert" className="text-amber-300">
+                        {buildError}
+                      </span>
+                    ) : (
+                      "Building…"
+                    )}
                   </div>
                 )}
               </div>

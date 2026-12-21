@@ -41,6 +41,12 @@ export default function MapPicker({
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Abort handle for the in-flight place search; cancelled on unmount. */
+  const searchAbort = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => searchAbort.current?.abort();
+  }, []);
 
   useEffect(() => {
     const node = el.current;
@@ -99,17 +105,24 @@ export default function MapPicker({
 
   const doSearch = async () => {
     if (query.trim().length < 2) return;
+    // Cancel any search still in flight (typing a new query, closing the
+    // picker) so a slow reply cannot overwrite the newer result.
+    searchAbort.current?.abort();
+    const controller = new AbortController();
+    searchAbort.current = controller;
     setSearching(true);
     setError(null);
     setResults([]);
     try {
-      const r = await searchPlaces(query, 6);
+      const r = await searchPlaces(query, 6, controller.signal);
+      if (controller.signal.aborted) return;
       if (r.length === 0) setError("No matches found.");
       setResults(r);
     } catch (e) {
+      if (controller.signal.aborted) return;
       setError(e instanceof Error ? e.message : "Search failed.");
     } finally {
-      setSearching(false);
+      if (searchAbort.current === controller) setSearching(false);
     }
   };
 

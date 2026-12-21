@@ -1,7 +1,10 @@
 "use client";
 
 import { hexToRgb, rgbToHex, type RGB } from "@/lib/quantize";
+import { nearestFilament } from "@/lib/filaments";
+import { emitToast } from "@/lib/toast";
 import type { BandInfo } from "@/lib/pipeline";
+import { useMemo } from "react";
 
 export default function PaletteEditor({
   palette,
@@ -22,11 +25,33 @@ export default function PaletteEditor({
   onChange: (index: number, color: RGB) => void;
   onAuto: () => void;
 }) {
+  // Closest common filament for each palette entry, shown as a guide and used
+  // by the "snap to filaments" button.
+  const matches = useMemo(
+    () => palette.map((c) => nearestFilament(c)),
+    [palette]
+  );
+  const snapAll = () => {
+    let changed = 0;
+    palette.forEach((c, i) => {
+      const next = matches[i].color;
+      if (next[0] !== c[0] || next[1] !== c[1] || next[2] !== c[2]) {
+        onChange(i, next);
+        changed++;
+      }
+    });
+    emitToast(
+      changed === 0
+        ? "Palette already matches the nearest filaments"
+        : `Snapped ${changed} filament${changed === 1 ? "" : "s"} to the nearest reference colour`
+    );
+  };
   return (
     <div className="space-y-3">
       <ul className="space-y-2">
         {palette.map((c, i) => {
           const band = bands?.[i];
+          const match = matches[i];
           return (
             <li
               key={i}
@@ -65,6 +90,15 @@ export default function PaletteEditor({
                 <div className="text-xs tabular-nums text-zinc-500">
                   {(counts[i] ?? 0).toLocaleString()} px ·{" "}
                   {((counts[i] ?? 0) * pixelArea).toFixed(0)} mm²
+                  {match && (
+                    <span
+                      className="text-zinc-400"
+                      title="Closest common filament colour (approximate)"
+                    >
+                      {" "}
+                      · ≈ {match.filament.name}
+                    </span>
+                  )}
                 </div>
                 {stacked && band && (
                   <div className="mt-0.5 text-xs tabular-nums text-emerald-400/80">
@@ -82,13 +116,23 @@ export default function PaletteEditor({
           ? "The stack prints in order: Filament 1 first, then each swap at the z-height shown. Click a swatch to match your actual filaments."
           : "Click a swatch to match a color to your actual filament. Pixels are re-assigned to the closest color automatically."}
       </p>
-      <button
-        type="button"
-        onClick={onAuto}
-        className="w-full rounded-lg border border-zinc-700 bg-zinc-800/60 px-3 py-2 text-sm text-zinc-300 transition-colors hover:bg-zinc-800"
-      >
-        Re-detect colors from image
-      </button>
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={snapAll}
+          title="Replace each colour with the closest common filament colour (approximate)"
+          className="w-full rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300 transition-colors hover:bg-emerald-500/20"
+        >
+          Snap colours to nearest filaments
+        </button>
+        <button
+          type="button"
+          onClick={onAuto}
+          className="w-full rounded-lg border border-zinc-700 bg-zinc-800/60 px-3 py-2 text-sm text-zinc-300 transition-colors hover:bg-zinc-800"
+        >
+          Re-detect colors from image
+        </button>
+      </div>
     </div>
   );
 }

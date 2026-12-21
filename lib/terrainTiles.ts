@@ -14,6 +14,8 @@ import {
   zoomForTargetPixels,
   type BBox,
 } from "./geo";
+import { fetchWithTimeout, isAbortError } from "./net";
+import { getCachedTile, putCachedTile } from "./tileCache";
 
 export interface ElevationRaster {
   /** Elevation in metres, row-major (gw * gh). */
@@ -26,6 +28,10 @@ export interface ElevationRaster {
   groundHeightM: number;
   zoom: number;
   tileCount: number;
+  /** Tiles with no data in the dataset (open ocean) — printed as sea level. */
+  missingTiles: number;
+  /** Tiles that could not be downloaded / decoded (partial coverage). */
+  failedTiles: number;
   /** Per-tile imagery source names (for attribution). */
   sources: string[];
 }
@@ -110,47 +116,100 @@ interface DecodedTile {
   sources: string[];
 }
 
-/** Fetch + decode one terrarium tile. Missing tiles / network errors → null. */
+type TileResult =
+  | ({ status: "ok" } & DecodedTile)
+  | { status: "missing" } // 404 — open ocean / not covered by the dataset
+  | { status: "error"; message: string }; // network / decode failure
+
+/** Decode a terrarium PNG blob into elevations (256 × 256 float metres). */
+async function decodeTile(blob: Blob): Promise<Float32Array> {
+  const bmp = await createImageBitmap(blob);
+  const canvas = new OffscreenCanvas(TILE_SIZE, TILE_SIZE);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("No 2D canvas context for tile decoding");
+  ctx.drawImage(bmp, 0, 0);
+  const img = ctx.getImageData(0, 0, TILE_SIZE, TILE_SIZE).data;
+  const data = new Float32Array(TILE_SIZE * TILE_SIZE);
+  for (let i = 0, o = 0; i < data.length; i++, o += 4) {
+    data[i] = decodeTerrarium(img[o], img[o + 1], img[o + 2]);
+  }
+  return data;
+}
+
+/**
+ * Fetch + decode one terrarium tile. Checks the IndexedDB cache first, then
+ * downloads with a timeout; 404 means open water, a network failure is
+ * reported as an error (not silently treated as sea) so the UI can say so.
+ * A caller abort rethrows the AbortError and cancels the whole download.
+ */
 async function loadTile(
   z: number,
   x: number,
-  y: number
-): Promise<DecodedTile | null> {
+  y: number,
+  signal?: AbortSignal
+): Promise<TileResult> {
+  const key = `${z}/${x}/${y}`;
+
+  const cached = await getCachedTile(key);
+  if (cached) {
+    try {
+      const data = await decodeTile(cached.blob);
+      return { status: "ok", data, sources: cached.sources };
+    } catch {
+      /* corrupt cache entry — fall through to the network */
+    }
+  }
+
   let res: Response;
   try {
-    res = await fetch(terrariumUrl(z, x, y), { mode: "cors" });
-  } catch {
-    return null; // network/CORS failure — treated as empty water
+    res = await fetchWithTimeout(terrariumUrl(z, x, y), {
+      mode: "cors",
+      signal,
+      timeoutMs: 15_000,
+    });
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    return {
+      status: "error",
+      message: e instanceof Error ? e.message : "Tile download failed",
+    };
   }
-  if (!res.ok) return null; // 404 = open ocean / not covered
+  if (res.status === 404) return { status: "missing" };
+  if (!res.ok) {
+    return { status: "error", message: `Elevation tile failed (${res.status})` };
+  }
 
   const sources = (res.headers.get("x-amz-meta-x-imagery-sources") ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
 
-  const blob = await res.blob();
-  const bmp = await createImageBitmap(blob);
-  const canvas = new OffscreenCanvas(TILE_SIZE, TILE_SIZE);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.drawImage(bmp, 0, 0);
-  const img = ctx.getImageData(0, 0, TILE_SIZE, TILE_SIZE).data;
-
-  const data = new Float32Array(TILE_SIZE * TILE_SIZE);
-  for (let i = 0, o = 0; i < data.length; i++, o += 4) {
-    data[i] = decodeTerrarium(img[o], img[o + 1], img[o + 2]);
+  try {
+    const blob = await res.blob();
+    const data = await decodeTile(blob);
+    // Cache for the next visit (best effort, never blocks the build).
+    void putCachedTile(key, blob, sources);
+    return { status: "ok", data, sources };
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+    return {
+      status: "error",
+      message: e instanceof Error ? e.message : "Tile decode failed",
+    };
   }
-  return { data, sources };
 }
 
 /**
  * Download the elevation raster for a bbox, cropped to the bbox and resampled
- * to the print grid. Throws when the selection needs too many tiles.
+ * to the print grid. Throws when the selection needs too many tiles, when
+ * every tile failed (e.g. offline), or with an AbortError when `signal` is
+ * aborted. Partial failures are reported on the raster (`failedTiles`) so the
+ * terrain still builds from the tiles that did arrive.
  */
 export async function fetchElevationRaster(
   bbox: BBox,
-  targetPx: number
+  targetPx: number,
+  signal?: AbortSignal
 ): Promise<ElevationRaster> {
   const z = zoomForTargetPixels(bbox, targetPx);
   const range = tileRangeForBbox(bbox, z);
@@ -166,6 +225,10 @@ export async function fetchElevationRaster(
   const sh = range.ny * TILE_SIZE;
   const full = new Float32Array(sw * sh);
   const sources = new Set<string>();
+  let okTiles = 0;
+  let missingTiles = 0;
+  let failedTiles = 0;
+  let firstError = "";
 
   const jobs: Promise<void>[] = [];
   for (let ty = 0; ty < range.ny; ty++) {
@@ -173,8 +236,17 @@ export async function fetchElevationRaster(
       const zx = range.x0 + tx;
       const zy = range.y0 + ty;
       jobs.push(
-        loadTile(z, zx, zy).then((tile) => {
-          if (!tile) return;
+        loadTile(z, zx, zy, signal).then((tile) => {
+          if (tile.status === "missing") {
+            missingTiles++;
+            return;
+          }
+          if (tile.status === "error") {
+            failedTiles++;
+            if (!firstError) firstError = tile.message;
+            return;
+          }
+          okTiles++;
           const cellX = tx * TILE_SIZE;
           const cellY = ty * TILE_SIZE;
           for (let cy = 0; cy < TILE_SIZE; cy++) {
@@ -190,6 +262,14 @@ export async function fetchElevationRaster(
     }
   }
   await Promise.all(jobs);
+
+  if (okTiles === 0 && failedTiles > 0) {
+    throw new Error(
+      `Couldn’t download elevation tiles — check your connection and try again.${
+        firstError ? ` (${firstError})` : ""
+      }`
+    );
+  }
 
   // Pixel window of the exact bbox inside the stitched raster.
   const originX = range.x0 * TILE_SIZE;
@@ -225,6 +305,8 @@ export async function fetchElevationRaster(
     groundHeightM: heightM,
     zoom: z,
     tileCount,
+    missingTiles,
+    failedTiles,
     sources: [...sources].sort(),
   };
 }

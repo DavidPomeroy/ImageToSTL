@@ -4,6 +4,8 @@
 // Its usage policy — interactive, low-volume lookups only (no bulk geocoding) —
 // is satisfied by a search box. Attribution: © OpenStreetMap contributors.
 
+import { fetchWithTimeout, FetchTimeoutError } from "./net";
+
 export interface GeoResult {
   lat: number;
   lng: number;
@@ -22,10 +24,21 @@ export async function searchPlaces(
   const url =
     `${ENDPOINT}?format=jsonv2&limit=${Math.max(1, Math.min(10, limit))}` +
     `&q=${encodeURIComponent(q)}`;
-  const res = await fetch(url, {
-    headers: { Accept: "application/json" },
-    signal,
-  });
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(url, {
+      headers: { Accept: "application/json" },
+      signal,
+      timeoutMs: 12_000,
+    });
+  } catch (e) {
+    if (e instanceof FetchTimeoutError) {
+      throw new Error(
+        "Place search timed out — check your connection and try again."
+      );
+    }
+    throw e;
+  }
   if (!res.ok) throw new Error(`Search failed (${res.status})`);
   const json = (await res.json()) as {
     lat: string;

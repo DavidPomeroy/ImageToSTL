@@ -1697,7 +1697,6 @@ export function buildSmoothHeightfieldGeometry(
   const out: TriangleSoup = [];
   const s = pixelSize / sub; // sub-cell size
   const vw = gw * sub + 1;
-  const vh = gh * sub + 1;
   const { v0, v1 } = sampleSheets(
     z0s,
     z1s,

@@ -1,6 +1,7 @@
 "use client";
 
 import { decodeState, shareUrl, syncUrlState } from "@/lib/urlState";
+import type { StateNormalizer } from "@/lib/stateSchema";
 import {
   useCallback,
   useEffect,
@@ -22,15 +23,23 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * Read a stored settings value. Plain objects are merged over the defaults so
- * settings added in a later release pick up sensible values instead of being
- * undefined; arrays and primitives are accepted only when their shape matches.
+ * Read a stored settings value. With a `normalize` function, the parsed value
+ * is coerced through the tool's schema (out-of-range numbers clamped, unknown
+ * enum values replaced, bad shapes dropped). Without one, plain objects are
+ * merged over the defaults so settings added in a later release pick up
+ * sensible values instead of being undefined; arrays and primitives are
+ * accepted only when their shape matches.
  */
-function readStored<T>(key: string, fallback: T): T {
+function readStored<T>(
+  key: string,
+  fallback: T,
+  normalize?: StateNormalizer<T>
+): T {
   try {
     const raw = window.localStorage.getItem(PREFIX + key);
     if (!raw) return fallback;
     const parsed: unknown = JSON.parse(raw);
+    if (normalize) return normalize(parsed, fallback);
     if (isPlainObject(fallback) && isPlainObject(parsed)) {
       return { ...fallback, ...parsed } as T;
     }
@@ -50,7 +59,9 @@ function readStored<T>(key: string, fallback: T): T {
  * `useState` that persists to localStorage (namespaced `i2stl.<key>`) and,
  * when `urlParam` is given, can also be restored from / shared as a link
  * (`?<urlParam>=<base64url JSON>`). Precedence on load: URL → localStorage →
- * default. The stored value is loaded after mount so the static-export markup
+ * default. Both sources are untrusted input: pass the tool's schema normalizer
+ * (lib/toolSettings.ts) as `normalize` so nothing out of range reaches a
+ * builder. The stored value is loaded after mount so the static-export markup
  * stays identical on first render (no hydration mismatch); the URL is only
  * rewritten after a real edit, never on a plain visit.
  *
@@ -59,9 +70,12 @@ function readStored<T>(key: string, fallback: T): T {
 export function useStoredState<T>(
   key: string,
   initial: T | (() => T),
-  urlParam?: string
+  urlParam?: string,
+  normalize?: StateNormalizer<T>
 ) {
   const initialRef = useRef(initial);
+  const normalizeRef = useRef(normalize);
+  normalizeRef.current = normalize;
   const [value, setValueState] = useState<T>(() => initialValue(initial));
   const [hydrated, setHydrated] = useState(false);
   /** Set by the user-facing setter so plain visits don't rewrite the URL. */
@@ -74,16 +88,19 @@ export function useStoredState<T>(
 
   useEffect(() => {
     const fallback = initialValue(initialRef.current);
-    const fromUrl = urlParam ? decodeState<T>(urlParam) : null;
+    const norm = normalizeRef.current;
+    const fromUrl = urlParam ? decodeState<unknown>(urlParam) : null;
     if (fromUrl === null) {
-      setValueState(readStored(key, fallback));
+      setValueState(readStored(key, fallback, norm));
+    } else if (norm) {
+      setValueState(norm(fromUrl, fallback));
     } else if (isPlainObject(fallback) && isPlainObject(fromUrl)) {
       setValueState({ ...fallback, ...fromUrl } as unknown as T);
     } else {
-      setValueState(fromUrl);
+      setValueState(fromUrl as T);
     }
     setHydrated(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [key, urlParam]);
 
   useEffect(() => {

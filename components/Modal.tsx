@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
-
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+import { useFocusTrap } from "./useFocusTrap";
 
 /**
  * Accessible modal dialog: traps Tab inside the panel, moves focus in on open,
@@ -26,62 +24,17 @@ export default function Modal({
   children: ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
-  // Keep the latest onClose without re-running the effect (callers pass inline
-  // arrows, which would otherwise re-trap and steal focus on every render).
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  // Focus moves to the dialog itself so its title (aria-labelledby) is
+  // announced; Tab then enters the first control.
+  useFocusTrap(panelRef, open, { onEscape: onClose });
 
+  // Lock background scrolling while open.
   useEffect(() => {
     if (!open) return;
-    const panel = panelRef.current;
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-
-    const focusables = () =>
-      panel
-        ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-            (el) => el.offsetParent !== null || el === document.activeElement
-          )
-        : [];
-
-    // Move focus to the dialog itself so its title (aria-labelledby) is
-    // announced; Tab then enters the first control.
-    panel?.focus();
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onCloseRef.current();
-        return;
-      }
-      if (e.key !== "Tab" || !panel) return;
-      const nodes = focusables();
-      if (nodes.length === 0) {
-        e.preventDefault();
-        panel.focus();
-        return;
-      }
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      const current = document.activeElement;
-      if (e.shiftKey && (current === first || current === panel)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && current === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", onKey, true);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
-      document.removeEventListener("keydown", onKey, true);
       document.body.style.overflow = prevOverflow;
-      previouslyFocused?.focus?.();
     };
   }, [open]);
 

@@ -1,13 +1,21 @@
 {
-  "name": "image-to-4color-3dprint",
+  "name": "image-to-3d-print-toolkit",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
+    "postbuild": "node scripts/gen-sw-manifest.mjs",
     "start": "next start",
     "typecheck": "tsc --noEmit --incremental false",
-    "test": "tsx scripts/test-core.ts"
+    "lint": "eslint . --max-warnings=0",
+    "test": "tsx scripts/test-core.ts",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "earcut": "^3.2.4",
@@ -19,15 +27,30 @@
     "three": "^0.176.0"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.3.7",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4.1.4",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/earcut": "^3.0.0",
     "@types/leaflet": "^1.9.22",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@types/three": "^0.176.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^15.5.31",
+    "jsdom": "^29.1.1",
     "tailwindcss": "^4.1.4",
     "tsx": "^4.23.15",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "postcss": "^8.5.35"
   }
 }

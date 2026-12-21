@@ -18,10 +18,16 @@ import FrameControls, {
 import { LoadingOverlay, Spinner } from "@/components/Spinner";
 import PrintSummary from "@/components/PrintSummary";
 import { build3MF, buildSTL, buildSTLZip } from "@/lib/exporters";
-import { buildFrame, type FrameResult } from "@/lib/frame";
+import type { FrameJobResult } from "@/lib/geometryJobs";
+import { runGeometryTask, isCancelled } from "@/lib/geometryRunner";
 import { curveRadius } from "@/lib/curve";
 import { takeFramePrefill } from "@/lib/framePrefill";
 import { saveBlob } from "@/lib/download";
+import {
+  DEFAULT_FRAME_CFG as DEFAULT_CFG,
+  normalizeFrameCfg,
+} from "@/lib/toolSettings";
+import { emitToast } from "@/lib/toast";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
@@ -40,31 +46,6 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   }, [value, delayMs]);
   return v;
 }
-
-const DEFAULT_CFG: FrameControlValues = {
-  plateWidthMm: 100,
-  plateHeightMm: 80,
-  plateThicknessMm: 5,
-  shapeType: "rectangle",
-  shapeSize: 1,
-  clearanceMm: 0.3,
-  borderMm: 10,
-  ledgeMm: 3,
-  gapMm: 12,
-  revealMm: 1,
-  curveDeg: 0,
-  retain: "rebate",
-  lipMm: 2,
-  lipOpenMm: 8,
-  topStop: false,
-  back: "panel",
-  backMm: 2,
-  channelWidthMm: 10,
-  channelDepthMm: 1.5,
-  wireHoleMm: 5,
-  resolution: 300,
-  color: [24, 24, 27],
-};
 
 /** 2D footprint preview: frame material, cavity and the plate window. */
 function FramePreview2D({
@@ -100,18 +81,20 @@ export default function FramePage() {
   const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<FrameControlValues>(
     "frame.cfg",
     DEFAULT_CFG,
-    "frame"
+    "frame",
+    normalizeFrameCfg
   );
   const patch = useCallback(
     (p: Partial<FrameControlValues>) => setCfg((c) => ({ ...c, ...p })),
-    []
+    [setCfg]
   );
 
   const [fitNonce, setFitNonce] = useState(0);
   const [busy, setBusy] = useState<"3mf" | "stl" | null>(null);
-  const [result, setResult] = useState<FrameResult | null>(null);
+  const [result, setResult] = useState<FrameJobResult | null>(null);
   const [processing, setProcessing] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
+  const [buildError, setBuildError] = useState<string | null>(null);
   /** True when the plate settings were carried over from Image → 3D. */
   const [prefill, setPrefill] = useState(false);
   /** Shape centre on the plate (0.5 = centred); set from the Image → 3D copy. */
@@ -133,55 +116,70 @@ export default function FramePage() {
       curveDeg: p.curveDeg,
     }));
     setShapeCentre({ cx: p.shapeCx, cy: p.shapeCy });
-  }, []);
+  }, [setCfg]);
 
   const debCfg = useDebouncedValue(cfg, 160);
 
   useEffect(() => {
     setProcessing(true);
-    const id = setTimeout(() => setShowLoading(true), 250);
-    const t = setTimeout(() => {
-      try {
-        const r = buildFrame({
-          plateWidthMm: debCfg.plateWidthMm,
-          plateHeightMm: debCfg.plateHeightMm,
-          plateThicknessMm: debCfg.plateThicknessMm,
-          shapeType: debCfg.shapeType,
-          shapeCx: shapeCentre.cx,
-          shapeCy: shapeCentre.cy,
-          shapeSize: debCfg.shapeSize,
-          clearanceMm: debCfg.clearanceMm,
-          borderMm: debCfg.borderMm,
-          ledgeMm: debCfg.ledgeMm,
-          gapMm: debCfg.gapMm,
-          revealMm: debCfg.revealMm,
-          curveDeg: debCfg.curveDeg,
-          retain: debCfg.retain,
-          lipMm: debCfg.lipMm,
-          lipOpenMm: debCfg.lipOpenMm,
-          topStop: debCfg.topStop,
-          back: debCfg.back,
-          backMm: debCfg.backMm,
-          channelWidthMm: debCfg.channelWidthMm,
-          channelDepthMm: debCfg.channelDepthMm,
-          wireHoleMm: debCfg.wireHoleMm,
-          resolution: debCfg.resolution,
-          color: debCfg.color,
-        });
+    const showTimer = setTimeout(() => setShowLoading(true), 250);
+    let live = true;
+    // Build in the Web Worker so the page stays responsive; changing a setting
+    // cancels the previous build (lib/geometryRunner).
+    const task = runGeometryTask<"frame">({
+      kind: "frame",
+      args: {
+        plateWidthMm: debCfg.plateWidthMm,
+        plateHeightMm: debCfg.plateHeightMm,
+        plateThicknessMm: debCfg.plateThicknessMm,
+        shapeType: debCfg.shapeType,
+        shapeCx: shapeCentre.cx,
+        shapeCy: shapeCentre.cy,
+        shapeSize: debCfg.shapeSize,
+        clearanceMm: debCfg.clearanceMm,
+        borderMm: debCfg.borderMm,
+        ledgeMm: debCfg.ledgeMm,
+        gapMm: debCfg.gapMm,
+        revealMm: debCfg.revealMm,
+        curveDeg: debCfg.curveDeg,
+        retain: debCfg.retain,
+        lipMm: debCfg.lipMm,
+        lipOpenMm: debCfg.lipOpenMm,
+        topStop: debCfg.topStop,
+        back: debCfg.back,
+        backMm: debCfg.backMm,
+        channelWidthMm: debCfg.channelWidthMm,
+        channelDepthMm: debCfg.channelDepthMm,
+        wireHoleMm: debCfg.wireHoleMm,
+        resolution: debCfg.resolution,
+        color: debCfg.color,
+      },
+    });
+    task.promise
+      .then((r) => {
+        if (!live) return;
         setResult(r);
         setFitNonce((n) => n + 1);
-      } catch (e) {
+        setBuildError(null);
+      })
+      .catch((e) => {
+        if (!live || isCancelled(e)) return;
         console.error(e);
         setResult(null);
-      } finally {
+        setBuildError(
+          "Couldn’t build the frame with these settings — try different plate dimensions or border widths."
+        );
+      })
+      .finally(() => {
+        if (!live) return;
+        clearTimeout(showTimer);
         setProcessing(false);
         setShowLoading(false);
-        clearTimeout(id);
-      }
-    }, 40);
+      });
     return () => {
-      clearTimeout(t);
-      clearTimeout(id);
+      live = false;
+      clearTimeout(showTimer);
+      task.cancel();
     };
   }, [debCfg, shapeCentre]);
 
@@ -207,6 +205,9 @@ export default function FramePage() {
     setBusy("3mf");
     try {
       saveBlob(await build3MF(parts), `${fileBase}.3mf`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the 3MF — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -221,6 +222,9 @@ export default function FramePage() {
       } else {
         saveBlob(await buildSTLZip(parts), `${fileBase}-stl.zip`);
       }
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the STL — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -375,8 +379,14 @@ export default function FramePage() {
                 </div>
               </>
             ) : (
-              <div className="flex h-96 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 text-sm text-zinc-500">
-                Building…
+              <div className="flex h-96 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 px-6 text-center text-sm text-zinc-500">
+                {buildError ? (
+                  <span role="alert" className="text-amber-300">
+                    {buildError}
+                  </span>
+                ) : (
+                  "Building…"
+                )}
               </div>
             )}
           </section>

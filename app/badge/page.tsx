@@ -18,6 +18,12 @@ import { TEXT_FONTS, useFontsReady, useResolvedFontFamily } from "@/components/T
 import { build3MF, buildSTLZip } from "@/lib/exporters";
 import { buildBadge, type BadgeResult } from "@/lib/badge";
 import { saveBlob } from "@/lib/download";
+import {
+  DEFAULT_BADGE_CFG as DEFAULT_CFG,
+  normalizeBadgeCfg,
+} from "@/lib/toolSettings";
+import { emitToast } from "@/lib/toast";
+import { loadUploadedFont } from "@/lib/loadFont";
 
 const PreviewGeneric = dynamic(() => import("@/components/PreviewGeneric"), {
   ssr: false,
@@ -37,37 +43,16 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return v;
 }
 
-const DEFAULT_CFG: BadgeControlValues = {
-  text: "Alex",
-  fontIdx: 0,
-  customFamily: null,
-  bold: true,
-  italic: false,
-  shape: "rounded",
-  widthMm: 60,
-  heightMm: 30,
-  cornerMm: 6,
-  plateMm: 3,
-  textStyle: "raised",
-  textMm: 1,
-  textScale: 0.8,
-  marginMm: 4,
-  holeEnabled: true,
-  holeMm: 5,
-  holeInsetMm: 4,
-  plateColor: [37, 99, 235],
-  textColor: [245, 245, 245],
-};
-
 export default function BadgePage() {
   const [cfg, setCfg, resetCfg, shareCfg] = useStoredState<BadgeControlValues>(
     "badge.cfg",
     DEFAULT_CFG,
-    "badge"
+    "badge",
+    normalizeBadgeCfg
   );
   const patch = useCallback(
     (p: Partial<BadgeControlValues>) => setCfg((c) => ({ ...c, ...p })),
-    []
+    [setCfg]
   );
   const [fontLoading, setFontLoading] = useState(false);
   const [fitNonce, setFitNonce] = useState(0);
@@ -75,6 +60,7 @@ export default function BadgePage() {
   const [result, setResult] = useState<BadgeResult | null>(null);
   const [processing, setProcessing] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
+  const [buildError, setBuildError] = useState<string | null>(null);
 
   const fontOpt = TEXT_FONTS[cfg.fontIdx] ?? TEXT_FONTS[0];
   const fontLoaded = useFontsReady([fontOpt.cssVar]);
@@ -121,9 +107,13 @@ export default function BadgePage() {
           debCfg.textColor
         );
         setResult(r);
+        setBuildError(null);
       } catch (e) {
         console.error(e);
         setResult(null);
+        setBuildError(
+          "Couldn’t build the badge with these settings — try a different size, text or margin."
+        );
       } finally {
         setProcessing(false);
         setShowLoading(false);
@@ -134,32 +124,29 @@ export default function BadgePage() {
       clearTimeout(t);
       clearTimeout(id);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [debCfg, fontReady, fontLoading, effFamily]);
 
-  const onUploadFont = useCallback((file: File) => {
-    const name = file.name.replace(/\.[^.]+$/, "") || "CustomFont";
-    setFontLoading(true);
-    (async () => {
-      try {
-        const buf = await file.arrayBuffer();
-        const face = new FontFace(name, buf);
-        const loaded = await face.load();
-        document.fonts.add(loaded);
-        setCfg((c) => ({
-          ...c,
-          customFamily: name,
-          fontIdx: TEXT_FONTS.findIndex((f) => f.family === "__custom__"),
-        }));
-        setFitNonce((n) => n + 1);
-      } catch (e) {
-        console.error(e);
-        alert("Could not load that font file.");
-      } finally {
-        setFontLoading(false);
-      }
-    })();
-  }, []);
+  const onUploadFont = useCallback(
+    (file: File) => {
+      setFontLoading(true);
+      void (async () => {
+        try {
+          const name = await loadUploadedFont(file);
+          if (!name) return;
+          setCfg((c) => ({
+            ...c,
+            customFamily: name,
+            fontIdx: TEXT_FONTS.findIndex((f) => f.family === "__custom__"),
+          }));
+          setFitNonce((n) => n + 1);
+        } finally {
+          setFontLoading(false);
+        }
+      })();
+    },
+    [setCfg]
+  );
 
   const parts = useMemo(
     () =>
@@ -185,6 +172,9 @@ export default function BadgePage() {
     setBusy("3mf");
     try {
       saveBlob(await build3MF(parts), `${fileBase}-badge.3mf`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the 3MF — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -195,6 +185,9 @@ export default function BadgePage() {
     setBusy("stl");
     try {
       saveBlob(await buildSTLZip(parts), `${fileBase}-badge-stl.zip`);
+    } catch (e) {
+      console.error(e);
+      emitToast("Couldn't build the STL — try again or lower the resolution.");
     } finally {
       setBusy(null);
     }
@@ -391,8 +384,16 @@ export default function BadgePage() {
                 </div>
               </>
             ) : (
-              <div className="flex h-96 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 text-sm text-zinc-500">
-                {fontLoading || !fontReady ? "Loading font…" : "Building…"}
+              <div className="flex h-96 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/50 px-6 text-center text-sm text-zinc-500">
+                {fontLoading || !fontReady ? (
+                  "Loading font…"
+                ) : buildError ? (
+                  <span role="alert" className="text-amber-300">
+                    {buildError}
+                  </span>
+                ) : (
+                  "Building…"
+                )}
               </div>
             )}
           </section>
